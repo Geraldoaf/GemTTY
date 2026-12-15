@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"gemtty/internal/vt"
 )
@@ -522,5 +523,110 @@ func TestITerm2DimensionsAspectRatioAndFormats(t *testing.T) {
 	inst.imgMgr.mu.Unlock()
 	if gotImages != 3 {
 		t.Fatalf("expected 3 inline images (PNG/JPEG/GIF), got %d", gotImages)
+	}
+}
+
+func TestProcessDecodeJobAnimatedGIF(t *testing.T) {
+	pal := color.Palette{
+		color.RGBA{0, 0, 0, 0},
+		color.RGBA{255, 0, 0, 255},
+		color.RGBA{0, 255, 0, 255},
+		color.RGBA{0, 0, 255, 255},
+	}
+
+	makeSolid := func(idx uint8) *image.Paletted {
+		img := image.NewPaletted(image.Rect(0, 0, 4, 4), pal)
+		for y := 0; y < 4; y++ {
+			for x := 0; x < 4; x++ {
+				img.SetColorIndex(x, y, idx)
+			}
+		}
+		return img
+	}
+
+	var buf bytes.Buffer
+	err := gif.EncodeAll(&buf, &gif.GIF{
+		Image:     []*image.Paletted{makeSolid(1), makeSolid(2), makeSolid(3)},
+		Delay:     []int{5, 0, 1},
+		Disposal:  []byte{gif.DisposalNone, gif.DisposalBackground, gif.DisposalNone},
+		LoopCount: 2,
+	})
+	if err != nil {
+		t.Fatalf("gif.EncodeAll: %v", err)
+	}
+
+	res := processDecodeJob(decodeJob{placementID: 42, raw: buf.Bytes(), targetW: 10, targetH: 10})
+	if !res.ok {
+		t.Fatalf("expected animated GIF decode to succeed")
+	}
+	if len(res.frames) != 3 {
+		t.Fatalf("expected 3 frames, got %d", len(res.frames))
+	}
+	if res.loopCount != 2 {
+		t.Fatalf("expected loopCount=2, got %d", res.loopCount)
+	}
+	if res.frames[0].delay != 50*time.Millisecond {
+		t.Fatalf("expected frame 0 delay 50ms, got %v", res.frames[0].delay)
+	}
+	if res.frames[1].delay != 100*time.Millisecond {
+		t.Fatalf("expected frame 1 default delay 100ms, got %v", res.frames[1].delay)
+	}
+	if res.frames[2].delay != 20*time.Millisecond {
+		t.Fatalf("expected frame 2 clamped delay 20ms, got %v", res.frames[2].delay)
+	}
+
+	// Verify each frame has its own distinct RGBA pixels.
+	if res.frames[0].pixels[0] != 255 || res.frames[0].pixels[1] != 0 || res.frames[0].pixels[2] != 0 {
+		t.Fatalf("frame 0 expected red, got %v", res.frames[0].pixels[:4])
+	}
+	if res.frames[1].pixels[0] != 0 || res.frames[1].pixels[1] != 255 || res.frames[1].pixels[2] != 0 {
+		t.Fatalf("frame 1 expected green, got %v", res.frames[1].pixels[:4])
+	}
+	if res.frames[2].pixels[0] != 0 || res.frames[2].pixels[1] != 0 || res.frames[2].pixels[2] != 255 {
+		t.Fatalf("frame 2 expected blue, got %v", res.frames[2].pixels[:4])
+	}
+}
+
+func TestAnimatedGIFFrameAdvancement(t *testing.T) {
+	t0 := time.Unix(1000, 0)
+	frames := []gifFrame{
+		{pixels: []byte{1, 0, 0, 255}, delay: 50 * time.Millisecond},
+		{pixels: []byte{0, 1, 0, 255}, delay: 50 * time.Millisecond},
+	}
+
+	// Infinite loop (loopCount == 0)
+	inf := &terminalImage{frames: frames, loopCount: 0, nextFrameAt: t0.Add(50 * time.Millisecond)}
+	if inf.advanceAnimation(t0.Add(10 * time.Millisecond)) {
+		t.Fatalf("should not advance before nextFrameAt")
+	}
+	if !inf.advanceAnimation(t0.Add(50*time.Millisecond)) || inf.frameIdx != 1 {
+		t.Fatalf("expected advance to frame 1")
+	}
+	if !inf.advanceAnimation(t0.Add(100*time.Millisecond)) || inf.frameIdx != 0 {
+		t.Fatalf("expected wrap to frame 0 on infinite loop")
+	}
+
+	// Play once (loopCount == -1)
+	once := &terminalImage{frames: frames, loopCount: -1, nextFrameAt: t0.Add(50 * time.Millisecond)}
+	if !once.advanceAnimation(t0.Add(50*time.Millisecond)) || once.frameIdx != 1 {
+		t.Fatalf("expected advance to frame 1")
+	}
+	if once.advanceAnimation(t0.Add(100 * time.Millisecond)) {
+		t.Fatalf("expected play-once animation to stop at last frame")
+	}
+	if !once.animFinished || once.frameIdx != 1 {
+		t.Fatalf("expected animFinished=true and frameIdx=1, got %v %d", once.animFinished, once.frameIdx)
+	}
+
+	// Finite loop (loopCount == 1)
+	finite := &terminalImage{frames: frames, loopCount: 1, nextFrameAt: t0.Add(50 * time.Millisecond)}
+	if !finite.advanceAnimation(t0.Add(50*time.Millisecond)) || finite.frameIdx != 1 {
+		t.Fatalf("expected advance to frame 1")
+	}
+	if finite.advanceAnimation(t0.Add(100 * time.Millisecond)) {
+		t.Fatalf("expected finite loopCount=1 to stop after 1 loop")
+	}
+	if !finite.animFinished || finite.frameIdx != 1 {
+		t.Fatalf("expected animFinished=true and frameIdx=1, got %v %d", finite.animFinished, finite.frameIdx)
 	}
 }

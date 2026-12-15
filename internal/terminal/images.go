@@ -10,14 +10,16 @@ import (
 	"hash/fnv"
 	"image"
 	"image/draw"
-	_ "image/gif"
+	"image/gif"
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
 	"math"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	rl "github.com/gen2brain/raylib-go/raylib"
 )
@@ -26,7 +28,13 @@ const (
 	maxUploadsPerFrame = 2
 	maxDecodeQueue     = 32
 	maxTransmittedKeep = 64
+	maxGIFFrames       = 300
 )
+
+type gifFrame struct {
+	pixels []byte
+	delay  time.Duration
+}
 
 type terminalImage struct {
 	id          uint64
@@ -46,6 +54,13 @@ type terminalImage struct {
 	tex      rl.Texture2D
 	loaded   bool
 	failed   bool
+
+	frames       []gifFrame
+	loopCount    int
+	loopsDone    int
+	frameIdx     int
+	nextFrameAt  time.Time
+	animFinished bool
 }
 
 type transmittedAsset struct {
@@ -74,6 +89,8 @@ type decodedResult struct {
 	pixelW      int
 	pixelH      int
 	pixels      []byte
+	frames      []gifFrame
+	loopCount   int
 	ok          bool
 }
 
@@ -124,10 +141,26 @@ func (m *imageManager) close() {
 }
 
 func (m *imageManager) unloadAll() {
+	var toUnload []rl.Texture2D
 	m.mu.Lock()
+	for _, img := range m.images {
+		if img.loaded && len(img.frames) > 1 {
+			toUnload = append(toUnload, img.tex)
+		}
+	}
 	m.images = nil
 	m.transmitted = nil
 	m.mu.Unlock()
+
+	pendingReleaseMu.Lock()
+	delete(pendingReleases, m)
+	toUnload = append(toUnload, pendingTexUnloads[m]...)
+	delete(pendingTexUnloads, m)
+	pendingReleaseMu.Unlock()
+
+	for _, tex := range toUnload {
+		rl.UnloadTexture(tex)
+	}
 	m.cache.UnloadAll()
 }
 
@@ -147,6 +180,7 @@ func (m *imageManager) scrollUp(altScreen bool, lines int) {
 		return
 	}
 	var toRelease []uint64
+	var toUnload []rl.Texture2D
 
 	m.mu.Lock()
 	kept := m.images[:0]
@@ -154,9 +188,7 @@ func (m *imageManager) scrollUp(altScreen bool, lines int) {
 		if img.altScreen == altScreen {
 			img.row -= lines
 			if img.row+img.heightRows <= -50 {
-				if img.loaded {
-					toRelease = append(toRelease, img.cacheKey)
-				}
+				collectRelease(img, &toRelease, &toUnload)
 				continue
 			}
 		}
@@ -165,19 +197,18 @@ func (m *imageManager) scrollUp(altScreen bool, lines int) {
 	m.images = kept
 	m.mu.Unlock()
 
-	m.enqueueRelease(toRelease)
+	m.enqueueRelease(toRelease, toUnload)
 }
 
 func (m *imageManager) clearScreen(altScreen bool) {
 	var toRelease []uint64
+	var toUnload []rl.Texture2D
 
 	m.mu.Lock()
 	kept := m.images[:0]
 	for _, img := range m.images {
 		if img.altScreen == altScreen {
-			if img.loaded {
-				toRelease = append(toRelease, img.cacheKey)
-			}
+			collectRelease(img, &toRelease, &toUnload)
 			continue
 		}
 		kept = append(kept, img)
@@ -185,19 +216,18 @@ func (m *imageManager) clearScreen(altScreen bool) {
 	m.images = kept
 	m.mu.Unlock()
 
-	m.enqueueRelease(toRelease)
+	m.enqueueRelease(toRelease, toUnload)
 }
 
 func (m *imageManager) eraseBelow(altScreen bool, fromRow int) {
 	var toRelease []uint64
+	var toUnload []rl.Texture2D
 
 	m.mu.Lock()
 	kept := m.images[:0]
 	for _, img := range m.images {
 		if img.altScreen == altScreen && img.row+img.heightRows > fromRow {
-			if img.loaded {
-				toRelease = append(toRelease, img.cacheKey)
-			}
+			collectRelease(img, &toRelease, &toUnload)
 			continue
 		}
 		kept = append(kept, img)
@@ -205,19 +235,18 @@ func (m *imageManager) eraseBelow(altScreen bool, fromRow int) {
 	m.images = kept
 	m.mu.Unlock()
 
-	m.enqueueRelease(toRelease)
+	m.enqueueRelease(toRelease, toUnload)
 }
 
 func (m *imageManager) eraseAbove(altScreen bool, toRow int) {
 	var toRelease []uint64
+	var toUnload []rl.Texture2D
 
 	m.mu.Lock()
 	kept := m.images[:0]
 	for _, img := range m.images {
 		if img.altScreen == altScreen && img.row <= toRow {
-			if img.loaded {
-				toRelease = append(toRelease, img.cacheKey)
-			}
+			collectRelease(img, &toRelease, &toUnload)
 			continue
 		}
 		kept = append(kept, img)
@@ -225,7 +254,7 @@ func (m *imageManager) eraseAbove(altScreen bool, toRow int) {
 	m.images = kept
 	m.mu.Unlock()
 
-	m.enqueueRelease(toRelease)
+	m.enqueueRelease(toRelease, toUnload)
 }
 
 func (m *imageManager) deleteAll() {
@@ -234,14 +263,13 @@ func (m *imageManager) deleteAll() {
 
 func (m *imageManager) deleteByKittyID(id uint32) {
 	var toRelease []uint64
+	var toUnload []rl.Texture2D
 
 	m.mu.Lock()
 	kept := m.images[:0]
 	for _, img := range m.images {
 		if id == 0 || img.kittyID == id {
-			if img.loaded {
-				toRelease = append(toRelease, img.cacheKey)
-			}
+			collectRelease(img, &toRelease, &toUnload)
 			continue
 		}
 		kept = append(kept, img)
@@ -254,11 +282,12 @@ func (m *imageManager) deleteByKittyID(id uint32) {
 	}
 	m.mu.Unlock()
 
-	m.enqueueRelease(toRelease)
+	m.enqueueRelease(toRelease, toUnload)
 }
 
 func (m *imageManager) deleteByPlacement(imageID, placementID uint32, freeIfUnused bool) {
 	var toRelease []uint64
+	var toUnload []rl.Texture2D
 
 	m.mu.Lock()
 	kept := m.images[:0]
@@ -273,9 +302,7 @@ func (m *imageManager) deleteByPlacement(imageID, placementID uint32, freeIfUnus
 			match = img.placementID == placementID
 		}
 		if match {
-			if img.loaded {
-				toRelease = append(toRelease, img.cacheKey)
-			}
+			collectRelease(img, &toRelease, &toUnload)
 			continue
 		}
 		if imageID > 0 && img.kittyID == imageID {
@@ -289,11 +316,12 @@ func (m *imageManager) deleteByPlacement(imageID, placementID uint32, freeIfUnus
 	}
 	m.mu.Unlock()
 
-	m.enqueueRelease(toRelease)
+	m.enqueueRelease(toRelease, toUnload)
 }
 
 func (m *imageManager) deleteAtCursor(altScreen bool, curX, curY int, freeIfUnused bool) {
 	var toRelease []uint64
+	var toUnload []rl.Texture2D
 	candidateIDs := make(map[uint32]struct{})
 
 	m.mu.Lock()
@@ -303,9 +331,7 @@ func (m *imageManager) deleteAtCursor(altScreen bool, curX, curY int, freeIfUnus
 			curX >= img.col && curX < img.col+img.widthCols &&
 			curY >= img.row && curY < img.row+img.heightRows
 		if intersects {
-			if img.loaded {
-				toRelease = append(toRelease, img.cacheKey)
-			}
+			collectRelease(img, &toRelease, &toUnload)
 			if img.kittyID > 0 {
 				candidateIDs[img.kittyID] = struct{}{}
 			}
@@ -324,18 +350,35 @@ func (m *imageManager) deleteAtCursor(altScreen bool, curX, curY int, freeIfUnus
 	}
 	m.mu.Unlock()
 
-	m.enqueueRelease(toRelease)
+	m.enqueueRelease(toRelease, toUnload)
 }
 
 var pendingReleaseMu sync.Mutex
 var pendingReleases = make(map[*imageManager][]uint64)
+var pendingTexUnloads = make(map[*imageManager][]rl.Texture2D)
 
-func (m *imageManager) enqueueRelease(keys []uint64) {
-	if len(keys) == 0 {
+func collectRelease(img *terminalImage, keys *[]uint64, texs *[]rl.Texture2D) {
+	if !img.loaded {
+		return
+	}
+	if len(img.frames) > 1 {
+		*texs = append(*texs, img.tex)
+	} else {
+		*keys = append(*keys, img.cacheKey)
+	}
+}
+
+func (m *imageManager) enqueueRelease(keys []uint64, texs []rl.Texture2D) {
+	if len(keys) == 0 && len(texs) == 0 {
 		return
 	}
 	pendingReleaseMu.Lock()
-	pendingReleases[m] = append(pendingReleases[m], keys...)
+	if len(keys) > 0 {
+		pendingReleases[m] = append(pendingReleases[m], keys...)
+	}
+	if len(texs) > 0 {
+		pendingTexUnloads[m] = append(pendingTexUnloads[m], texs...)
+	}
 	pendingReleaseMu.Unlock()
 }
 
@@ -345,10 +388,17 @@ func (m *imageManager) flushReleases() {
 	if len(keys) > 0 {
 		delete(pendingReleases, m)
 	}
+	texs := pendingTexUnloads[m]
+	if len(texs) > 0 {
+		delete(pendingTexUnloads, m)
+	}
 	pendingReleaseMu.Unlock()
 
 	for _, k := range keys {
 		m.cache.Release(k)
+	}
+	for _, tex := range texs {
+		rl.UnloadTexture(tex)
 	}
 }
 
@@ -377,14 +427,13 @@ func (m *imageManager) addPlacement(
 	targetH := hRows * cellH
 
 	var toRelease []uint64
+	var toUnload []rl.Texture2D
 	m.mu.Lock()
 	if cmd.Protocol == protoKitty && cmd.PlacementID > 0 {
 		kept := m.images[:0]
 		for _, existing := range m.images {
 			if existing.altScreen == altScreen && existing.kittyID == cmd.ImageID && existing.placementID == cmd.PlacementID {
-				if existing.loaded {
-					toRelease = append(toRelease, existing.cacheKey)
-				}
+				collectRelease(existing, &toRelease, &toUnload)
 				continue
 			}
 			kept = append(kept, existing)
@@ -406,7 +455,7 @@ func (m *imageManager) addPlacement(
 	}
 	m.images = append(m.images, img)
 	m.mu.Unlock()
-	m.enqueueRelease(toRelease)
+	m.enqueueRelease(toRelease, toUnload)
 
 	job := decodeJob{
 		placementID: pid,
@@ -462,6 +511,32 @@ func (m *imageManager) getAsset(id uint32) (transmittedAsset, bool) {
 	return a, ok
 }
 
+func (img *terminalImage) advanceAnimation(now time.Time) bool {
+	if len(img.frames) <= 1 || img.animFinished || now.Before(img.nextFrameAt) {
+		return false
+	}
+	nextIdx := img.frameIdx + 1
+	if nextIdx >= len(img.frames) {
+		if img.loopCount == -1 {
+			img.frameIdx = len(img.frames) - 1
+			img.animFinished = true
+			return false
+		}
+		if img.loopCount > 0 {
+			img.loopsDone++
+			if img.loopsDone >= img.loopCount {
+				img.frameIdx = len(img.frames) - 1
+				img.animFinished = true
+				return false
+			}
+		}
+		nextIdx = 0
+	}
+	img.frameIdx = nextIdx
+	img.nextFrameAt = now.Add(img.frames[nextIdx].delay)
+	return true
+}
+
 // syncAndUpload (Main Thread): drena imagens decodificadas e sobe no máximo maxUploadsPerFrame para a GPU.
 func (m *imageManager) syncAndUpload() {
 	m.flushReleases()
@@ -479,6 +554,8 @@ func (m *imageManager) syncAndUpload() {
 						img.pixelW = res.pixelW
 						img.pixelH = res.pixelH
 						img.pixels = res.pixels
+						img.frames = res.frames
+						img.loopCount = res.loopCount
 					}
 					break
 				}
@@ -491,10 +568,36 @@ func (m *imageManager) syncAndUpload() {
 
 upload:
 	uploads := 0
+	now := time.Now()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, img := range m.images {
-		if img.loaded || img.failed || img.pixels == nil {
+		if img.failed {
+			continue
+		}
+		if img.loaded {
+			if img.advanceAnimation(now) {
+				rl.UpdateTexture(img.tex, img.frames[img.frameIdx].pixels)
+				runtime.KeepAlive(img.frames[img.frameIdx].pixels)
+			}
+			continue
+		}
+		if len(img.frames) > 1 {
+			if uploads >= maxUploadsPerFrame {
+				continue
+			}
+			rlImg := rl.NewImage(img.frames[0].pixels, int32(img.pixelW), int32(img.pixelH), 1, rl.UncompressedR8g8b8a8)
+			tex := rl.LoadTextureFromImage(rlImg)
+			rl.SetTextureFilter(tex, rl.FilterBilinear)
+			runtime.KeepAlive(img.frames[0].pixels)
+			img.tex = tex
+			img.loaded = true
+			img.frameIdx = 0
+			img.nextFrameAt = now.Add(img.frames[0].delay)
+			uploads++
+			continue
+		}
+		if img.pixels == nil {
 			continue
 		}
 		if tex, ok := m.cache.Acquire(img.cacheKey); ok {
@@ -770,24 +873,63 @@ func processDecodeJob(job decodeJob) decodedResult {
 			Stride: job.srcW * 4,
 			Rect:   image.Rect(0, 0, job.srcW, job.srcH),
 		}
+	} else if isGIF(job.raw) {
+		if res, handled := decodeAnimatedGIF(job); handled {
+			return res
+		}
+		img, _, err := image.Decode(bytes.NewReader(job.raw))
+		if err != nil {
+			return decodedResult{placementID: job.placementID, ok: false}
+		}
+		nrgba = imageToNRGBA(img)
+		if nrgba == nil {
+			return decodedResult{placementID: job.placementID, ok: false}
+		}
 	} else {
 		img, _, err := image.Decode(bytes.NewReader(job.raw))
 		if err != nil {
 			return decodedResult{placementID: job.placementID, ok: false}
 		}
-		bounds := img.Bounds()
-		w, h := bounds.Dx(), bounds.Dy()
-		if w <= 0 || h <= 0 {
+		nrgba = imageToNRGBA(img)
+		if nrgba == nil {
 			return decodedResult{placementID: job.placementID, ok: false}
-		}
-		if existing, ok := img.(*image.NRGBA); ok && bounds.Min.X == 0 && bounds.Min.Y == 0 && existing.Stride == w*4 {
-			nrgba = existing
-		} else {
-			nrgba = image.NewNRGBA(image.Rect(0, 0, w, h))
-			draw.Draw(nrgba, nrgba.Bounds(), img, bounds.Min, draw.Src)
 		}
 	}
 
+	outPixels, outW, outH, ok := cropAndScaleNRGBA(nrgba, job)
+	if !ok {
+		return decodedResult{placementID: job.placementID, ok: false}
+	}
+
+	return decodedResult{
+		placementID: job.placementID,
+		cacheKey:    computeCacheKey(job.raw, job.cropX, job.cropY, job.cropW, job.cropH, outW, outH),
+		pixelW:      outW,
+		pixelH:      outH,
+		pixels:      outPixels,
+		ok:          true,
+	}
+}
+
+func isGIF(raw []byte) bool {
+	return bytes.HasPrefix(raw, []byte("GIF87a")) || bytes.HasPrefix(raw, []byte("GIF89a"))
+}
+
+func imageToNRGBA(img image.Image) *image.NRGBA {
+	bounds := img.Bounds()
+	w, h := bounds.Dx(), bounds.Dy()
+	if w <= 0 || h <= 0 {
+		return nil
+	}
+	if existing, ok := img.(*image.NRGBA); ok && bounds.Min.X == 0 && bounds.Min.Y == 0 && existing.Stride == w*4 {
+		return existing
+	}
+	nrgba := image.NewNRGBA(image.Rect(0, 0, w, h))
+	draw.Draw(nrgba, nrgba.Bounds(), img, bounds.Min, draw.Src)
+	return nrgba
+}
+
+func cropAndScaleNRGBA(nrgba *image.NRGBA, job decodeJob) ([]byte, int, int, bool) {
 	srcW := nrgba.Rect.Dx()
 	srcH := nrgba.Rect.Dy()
 
@@ -803,7 +945,7 @@ func processDecodeJob(job decodeJob) decodedResult {
 			ch = srcH - cy
 		}
 		if cw <= 0 || ch <= 0 {
-			return decodedResult{placementID: job.placementID, ok: false}
+			return nil, 0, 0, false
 		}
 		cropped := image.NewNRGBA(image.Rect(0, 0, cw, ch))
 		draw.Draw(cropped, cropped.Bounds(), nrgba, image.Pt(cx, cy), draw.Src)
@@ -812,24 +954,103 @@ func processDecodeJob(job decodeJob) decodedResult {
 		srcH = ch
 	}
 
-	outW, outH := srcW, srcH
-	var outPixels []byte
-
 	if job.targetW > 0 && job.targetH > 0 && (srcW > job.targetW || srcH > job.targetH) {
-		outW, outH = job.targetW, job.targetH
-		outPixels = downscaleBilinearNRGBA(nrgba, outW, outH)
-	} else {
-		outPixels = nrgba.Pix
+		return downscaleBilinearNRGBA(nrgba, job.targetW, job.targetH), job.targetW, job.targetH, true
+	}
+	return nrgba.Pix, srcW, srcH, true
+}
+
+func decodeAnimatedGIF(job decodeJob) (decodedResult, bool) {
+	g, err := gif.DecodeAll(bytes.NewReader(job.raw))
+	if err != nil {
+		return decodedResult{placementID: job.placementID, ok: false}, true
+	}
+	if len(g.Image) <= 1 {
+		return decodedResult{}, false
+	}
+
+	canvasW, canvasH := g.Config.Width, g.Config.Height
+	if canvasW <= 0 || canvasH <= 0 {
+		b := g.Image[0].Bounds()
+		canvasW, canvasH = b.Dx(), b.Dy()
+	}
+	if canvasW <= 0 || canvasH <= 0 {
+		return decodedResult{placementID: job.placementID, ok: false}, true
+	}
+
+	frameCount := len(g.Image)
+	if frameCount > maxGIFFrames {
+		frameCount = maxGIFFrames
+	}
+
+	canvas := image.NewNRGBA(image.Rect(0, 0, canvasW, canvasH))
+	frames := make([]gifFrame, 0, frameCount)
+	var outW, outH int
+
+	for i := 0; i < frameCount; i++ {
+		frameImg := g.Image[i]
+		frameRect := frameImg.Bounds()
+		var disposal byte
+		if i < len(g.Disposal) {
+			disposal = g.Disposal[i]
+		}
+
+		var prevPix []byte
+		if disposal == gif.DisposalPrevious {
+			prevPix = make([]byte, len(canvas.Pix))
+			copy(prevPix, canvas.Pix)
+		}
+
+		draw.Draw(canvas, frameRect, frameImg, frameRect.Min, draw.Over)
+
+		pixels, w, h, ok := cropAndScaleNRGBA(canvas, job)
+		if !ok {
+			return decodedResult{placementID: job.placementID, ok: false}, true
+		}
+		outW, outH = w, h
+
+		// Ensure each frame owns its own pixel buffer when not downscaled.
+		if len(pixels) == len(canvas.Pix) && &pixels[0] == &canvas.Pix[0] {
+			owned := make([]byte, len(pixels))
+			copy(owned, pixels)
+			pixels = owned
+		}
+
+		d := 0
+		if i < len(g.Delay) {
+			d = g.Delay[i]
+		}
+		var delay time.Duration
+		switch {
+		case d <= 0:
+			delay = 100 * time.Millisecond
+		case d == 1:
+			delay = 20 * time.Millisecond
+		default:
+			delay = time.Duration(d) * 10 * time.Millisecond
+		}
+
+		frames = append(frames, gifFrame{
+			pixels: pixels,
+			delay:  delay,
+		})
+
+		switch disposal {
+		case gif.DisposalBackground:
+			draw.Draw(canvas, frameRect, image.Transparent, image.Point{}, draw.Src)
+		case gif.DisposalPrevious:
+			copy(canvas.Pix, prevPix)
+		}
 	}
 
 	return decodedResult{
 		placementID: job.placementID,
-		cacheKey:    computeCacheKey(job.raw, job.cropX, job.cropY, job.cropW, job.cropH, outW, outH),
 		pixelW:      outW,
 		pixelH:      outH,
-		pixels:      outPixels,
+		frames:      frames,
+		loopCount:   g.LoopCount,
 		ok:          true,
-	}
+	}, true
 }
 
 func downscaleBilinearNRGBA(src *image.NRGBA, dstW, dstH int) []byte {
