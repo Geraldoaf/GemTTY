@@ -1,13 +1,10 @@
 module gemtty
 
-go 1.27.3
+go 1.27.4
 
 require (
+	github.com/Geraldoaf/flange v0.0.0
 	github.com/creack/pty v1.1.24
-	github.com/gen2brain/raylib-go/raylib v0.62.2
 )
 
-require (
-	github.com/ebitengine/purego v0.10.2 // indirect
-	github.com/jupiterrider/ffi v0.8.0 // indirect
-)
+replace github.com/Geraldoaf/flange => ./third_party/flange

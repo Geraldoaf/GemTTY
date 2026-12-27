@@ -3,7 +3,7 @@ package layout
 import (
 	"math"
 
-	rl "github.com/gen2brain/raylib-go/raylib"
+	rl "gemtty/internal/gfx"
 )
 
 type Axis int

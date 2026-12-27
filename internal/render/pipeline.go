@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	rl "github.com/gen2brain/raylib-go/raylib"
+	rl "gemtty/internal/gfx"
 )
 
 // Constantes OpenGL para controle preciso de alpha em janelas transparentes.
@@ -366,81 +366,50 @@ func (pipeline *Pipeline) RenderTerminalPanes(areaBounds rl.Rectangle, panes []P
 		return
 	}
 
-	pipeline.ensureTargets(width, height, len(pipeline.passes) > 1)
+	// 1. Renderiza todos os painéis diretamente nas coordenadas da janela (o pós-processamento roda na GPU via libflange).
+	rl.BeginScissorMode(offsetX, offsetY, width, height)
+	rl.DrawRectangle(offsetX, offsetY, width, height, gapColor)
+	rl.EndScissorMode()
 
-	// 1. Renderiza todos os painéis no RenderTexture[0] preenchendo os gaps com fundo escuro na opacidade do terminal
-	rl.BeginTextureMode(pipeline.targets[0])
-	rl.ClearBackground(gapColor)
-	rl.SetBlendFactors(glOne, glZero, glFuncAdd)
-	rl.BeginBlendMode(rl.BlendCustom)
-	rl.DrawRectangle(0, 0, width, height, gapColor)
-	rl.EndBlendMode()
 	for _, pane := range panes {
-		localX := int32(pane.Bounds.X - areaBounds.X)
-		localY := int32(pane.Bounds.Y - areaBounds.Y)
+		paneX := int32(pane.Bounds.X)
+		paneY := int32(pane.Bounds.Y)
 		paneW := int32(pane.Bounds.Width)
 		paneH := int32(pane.Bounds.Height)
 		if paneW <= 0 || paneH <= 0 {
 			continue
 		}
-		rl.BeginScissorMode(localX, localY, paneW, paneH)
-		rl.SetBlendFactors(glOne, glZero, glFuncAdd)
-		rl.BeginBlendMode(rl.BlendCustom)
-		rl.DrawRectangle(localX, localY, paneW, paneH, pipeline.clearColor)
-		rl.EndBlendMode()
-
-		rl.SetBlendFactorsSeparate(glSrcAlpha, glOneMinusSrcAlpha, glOne, glOneMinusSrcAlpha, glFuncAdd, glFuncAdd)
-		rl.BeginBlendMode(rl.BlendCustomSeparate)
-		pane.Draw(float32(localX)+10, float32(localY)+6)
-		rl.EndBlendMode()
+		rl.BeginScissorMode(paneX, paneY, paneW, paneH)
+		rl.DrawRectangle(paneX, paneY, paneW, paneH, pipeline.clearColor)
+		pane.Draw(float32(paneX)+10, float32(paneY)+6)
 		rl.EndScissorMode()
 	}
-	rl.EndTextureMode()
 
-	now := float32(rl.GetTime())
-	resVec := []float32{float32(width), float32(height)}
-	curVec := []float32{uniforms.Cursor.X, uniforms.Cursor.Y, uniforms.Cursor.Width, uniforms.Cursor.Height}
-	prevVec := []float32{uniforms.PrevCursor.X, uniforms.PrevCursor.Y, uniforms.PrevCursor.Width, uniforms.PrevCursor.Height}
-	curTime := []float32{uniforms.CursorMoveTime}
-	mouseVec := []float32{uniforms.Mouse.X, uniforms.Mouse.Y}
-	opacityVal := []float32{uniforms.Opacity}
-	pwdVal := []float32{uniforms.PasswordMode}
-	timeVal := []float32{now}
+	// 2. Atualiza uniforms dinâmicos e área do terminal, e ativa toda a cadeia de shaders (SPIR-V via libflange vk_post).
+	pipeline.SyncShaders(areaBounds, uniforms)
+}
 
-	// 2. Executa passes intermediários em ping-pong (quando houver >1 shader)
-	srcIdx := 0
-	for passIdx := 0; passIdx < len(pipeline.passes)-1; passIdx++ {
-		dstIdx := 1 - srcIdx
-		pass := &pipeline.passes[passIdx]
-		pipeline.applyUniforms(pass, timeVal, resVec, curVec, prevVec, curTime, mouseVec, opacityVal, pwdVal)
+// SyncShaders atualiza os uniforms dinâmicos e ativa (ou limpa) a cadeia de shaders
+// atual na libflange mesmo quando os panes do terminal não estão sendo renderizados
+// (ex.: enquanto a tela de Configurações está aberta).
+func (pipeline *Pipeline) SyncShaders(areaBounds rl.Rectangle, uniforms FrameUniforms) {
+	timeVal := []float32{float32(rl.GetTime())}
+	resolution := []float32{areaBounds.Width, areaBounds.Height}
+	cursor := []float32{uniforms.Cursor.X, uniforms.Cursor.Y, uniforms.Cursor.Width, uniforms.Cursor.Height}
+	prevCursor := []float32{uniforms.PrevCursor.X, uniforms.PrevCursor.Y, uniforms.PrevCursor.Width, uniforms.PrevCursor.Height}
+	cursorTime := []float32{uniforms.CursorMoveTime}
+	mouse := []float32{uniforms.Mouse.X, uniforms.Mouse.Y}
+	opacity := []float32{uniforms.Opacity}
+	passwordMode := []float32{uniforms.PasswordMode}
 
-		rl.BeginTextureMode(pipeline.targets[dstIdx])
-		rl.ClearBackground(rl.Blank)
-		rl.SetBlendFactors(glOne, glZero, glFuncAdd)
-		rl.BeginBlendMode(rl.BlendCustom)
-		rl.BeginShaderMode(pass.shader)
-		srcTex := pipeline.targets[srcIdx].Texture
-		srcRect := rl.NewRectangle(0, 0, float32(srcTex.Width), -float32(srcTex.Height))
-		rl.DrawTextureRec(srcTex, srcRect, rl.Vector2{}, rl.White)
-		rl.EndShaderMode()
-		rl.EndBlendMode()
-		rl.EndTextureMode()
-
-		srcIdx = dstIdx
+	chain := make([]rl.Shader, len(pipeline.passes))
+	for i := range pipeline.passes {
+		pass := &pipeline.passes[i]
+		pipeline.applyUniforms(pass, timeVal, resolution, cursor, prevCursor, cursorTime, mouse, opacity, passwordMode)
+		rl.SetShaderAreaBounds(pass.shader, rl.Rectangle{})
+		chain[i] = pass.shader
 	}
-
-	// 3. Último passe vai direto para o framebuffer da janela com cópia exata de RGBA
-	lastPass := &pipeline.passes[len(pipeline.passes)-1]
-	pipeline.applyUniforms(lastPass, timeVal, resVec, curVec, prevVec, curTime, mouseVec, opacityVal, pwdVal)
-
-	rl.SetBlendFactors(glOne, glZero, glFuncAdd)
-	rl.BeginBlendMode(rl.BlendCustom)
-	rl.BeginShaderMode(lastPass.shader)
-	srcTex := pipeline.targets[srcIdx].Texture
-	srcRect := rl.NewRectangle(0, 0, float32(srcTex.Width), -float32(srcTex.Height))
-	rl.DrawTextureRec(srcTex, srcRect, rl.NewVector2(float32(offsetX), float32(offsetY)), rl.White)
-	rl.EndShaderMode()
-	rl.EndBlendMode()
+	rl.SetShaderChain(chain)
 }
 
 func (pipeline *Pipeline) applyUniforms(pass *shaderPass, timeVal, resolution, cursor, prevCursor, cursorTime, mouse, opacity, passwordMode []float32) {

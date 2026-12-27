@@ -12,7 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 
-	rl "github.com/gen2brain/raylib-go/raylib"
+	rl "gemtty/internal/gfx"
 )
 
 //go:embed assets/JetBrainsMono.ttf
@@ -77,11 +77,11 @@ func main() {
 	cfg := config.Load()
 
 	rl.SetConfigFlags(rl.FlagWindowResizable | rl.FlagWindowTransparent)
+	rl.SetTargetFPS(int32(cfg.TargetFPS))
 	rl.InitWindow(1000, 600, "Gemtty")
 	setWindowIcon()
 	rl.SetExitKey(rl.KeyNull)
 	defer rl.CloseWindow()
-	rl.SetTargetFPS(int32(cfg.TargetFPS))
 
 	fonts := loadFontSet(cfg.FontFamily, cfg.FontSize)
 	defer func() {

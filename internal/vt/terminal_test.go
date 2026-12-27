@@ -95,9 +95,10 @@ func TestSGR(t *testing.T) {
 		t.Fatalf("cell A = %+v, want Attr %#x", cA, wantAll)
 	}
 
+	// SGR 21 is ECMA-48 double underline in libghostty-vt (keeps bold+dim, sets underline).
 	cB := term.Cell(1, 0)
-	if cB.Attr&AttrBold != 0 || cB.Attr&AttrDim == 0 {
-		t.Fatalf("cell B expected bold cleared and dim kept, got %#x", cB.Attr)
+	if cB.Attr&AttrUnderline == 0 || cB.Attr&AttrDim == 0 {
+		t.Fatalf("cell B expected underline and dim kept after SGR 21, got %#x", cB.Attr)
 	}
 
 	cC := term.Cell(2, 0)
@@ -150,8 +151,8 @@ func TestSGR(t *testing.T) {
 	}
 
 	cL := term.Cell(11, 0)
-	if cL.Attr != AttrDim {
-		t.Fatalf("cell L expected AttrDim only, got %#x", cL.Attr)
+	if cL.Attr&(AttrBold|AttrDim|AttrUnderline) != (AttrBold | AttrDim | AttrUnderline) {
+		t.Fatalf("cell L expected AttrBold|AttrDim|AttrUnderline after SGR 21, got %#x", cL.Attr)
 	}
 }
 
@@ -316,8 +317,8 @@ func TestAltScreen(t *testing.T) {
 	}
 	term.Unlock()
 
-	// Enter alt screen (?1049h)
-	_, _ = term.Write([]byte("\x1b[?1049halt"))
+	// Enter alt screen (?1049h) and home cursor
+	_, _ = term.Write([]byte("\x1b[?1049h\x1b[Halt"))
 	term.Lock()
 	altActive := term.Mode()&ModeAltScreen != 0
 	ax, ay := term.Cursor()
@@ -509,7 +510,7 @@ func TestUTF8AndWideChars(t *testing.T) {
 	c6After := term.Cell(6, 0)
 	c7After := term.Cell(7, 0)
 	term.Unlock()
-	if c6After.Char != ' ' || c6After.Attr&AttrWide != 0 || c7After.Char != 'Z' {
+	if (c6After.Char != ' ' && c6After.Char != 0) || c6After.Attr&AttrWide != 0 || c7After.Char != 'Z' {
 		t.Fatalf("overwriting wide continuation did not clean lead cell: c6=%+v c7=%+v", c6After, c7After)
 	}
 
@@ -667,5 +668,313 @@ func TestOnAPCOnOSCAndOnReset(t *testing.T) {
 	}
 	if got := readRow(term, 0); got != "                    " {
 		t.Fatalf("after RIS row 0 = %q, want spaces", got)
+	}
+}
+
+func TestReflowWidenUnwraps(t *testing.T) {
+	term := New(10, 5)
+	_, _ = term.Write([]byte("ABCDEFGHIJKLMNO")) // wraps at col 10 -> "ABCDEFGHIJ" + "KLMNO"
+
+	term.Resize(20, 5)
+	if got := strings.TrimRight(readRow(term, 0), " "); got != "ABCDEFGHIJKLMNO" {
+		t.Fatalf("row 0 after widen = %q, want %q", got, "ABCDEFGHIJKLMNO")
+	}
+	if got := strings.TrimRight(readRow(term, 1), " "); got != "" {
+		t.Fatalf("row 1 after widen = %q, want empty", got)
+	}
+	term.Lock()
+	cx, cy := term.Cursor()
+	term.Unlock()
+	if cx != 15 || cy != 0 {
+		t.Fatalf("cursor after widen = (%d,%d), want (15,0)", cx, cy)
+	}
+}
+
+func TestReflowNarrowRewraps(t *testing.T) {
+	term := New(20, 5)
+	_, _ = term.Write([]byte("ABCDEFGHIJKLMNO"))
+
+	term.Resize(10, 5)
+	if got := readRow(term, 0); got != "ABCDEFGHIJ" {
+		t.Fatalf("row 0 after narrow = %q, want %q", got, "ABCDEFGHIJ")
+	}
+	if got := strings.TrimRight(readRow(term, 1), " "); got != "KLMNO" {
+		t.Fatalf("row 1 after narrow = %q, want %q", got, "KLMNO")
+	}
+	term.Lock()
+	cx, cy := term.Cursor()
+	term.Unlock()
+	if cx != 5 || cy != 1 {
+		t.Fatalf("cursor after narrow = (%d,%d), want (5,1)", cx, cy)
+	}
+}
+
+func TestReflowPreservesHardNewlines(t *testing.T) {
+	term := New(10, 5)
+	_, _ = term.Write([]byte("HELLO\r\nWORLD"))
+
+	term.Resize(20, 5)
+	if got := strings.TrimRight(readRow(term, 0), " "); got != "HELLO" {
+		t.Fatalf("row 0 = %q, want %q", got, "HELLO")
+	}
+	if got := strings.TrimRight(readRow(term, 1), " "); got != "WORLD" {
+		t.Fatalf("row 1 = %q, want %q", got, "WORLD")
+	}
+}
+
+func TestReflowAltScreenDisabled(t *testing.T) {
+	term := New(10, 5)
+	_, _ = term.Write([]byte("\x1b[?1049hABCDEFGHIJKLMNO"))
+
+	term.Resize(20, 5)
+	if got := strings.TrimRight(readRow(term, 0), " "); got != "ABCDEFGHIJ" {
+		t.Fatalf("alt row 0 after widen = %q, want %q (no reflow)", got, "ABCDEFGHIJ")
+	}
+	if got := strings.TrimRight(readRow(term, 1), " "); got != "KLMNO" {
+		t.Fatalf("alt row 1 after widen = %q, want %q (no reflow)", got, "KLMNO")
+	}
+}
+
+func TestReflowStarshipPromptColoredAndWide(t *testing.T) {
+	term := New(76, 10)
+	prompt := "\x1b[1;36mDocumentos/Projetos/flange\x1b[0m via \x1b[32m△ v4.5.2\x1b[0m via \x1b[36m□ v1.27.4-X:nodwarf5\x1b[0m on \x1b[34m☁ geraldoafonso.padua@gmail.com\x1b[0m\r\n\x1b[32m>\x1b[0m "
+	_, _ = term.Write([]byte(prompt))
+
+	// Narrow step by step (simulating dragging window edge / sidebar opening)
+	for _, w := range []int{70, 61, 55, 48, 40, 52, 65, 90} {
+		term.Resize(w, 10)
+		var joined strings.Builder
+		for y := 0; y < 10; y++ {
+			joined.WriteString(strings.TrimRight(readRow(term, y), " "))
+		}
+		got := joined.String()
+		for _, needle := range []string{
+			"Documentos/Projetos/flange",
+			"v4.5.2",
+			"v1.27.4-X:nodwarf5",
+			"geraldoafonso.padua@gmail.com",
+			">",
+		} {
+			if !strings.Contains(got, needle) {
+				t.Fatalf("after resize(%d, 10), missing %q in joined screen: %q", w, needle, got)
+			}
+		}
+	}
+}
+
+func TestEraseInDisplay3JClearsScrollback(t *testing.T) {
+	term := New(20, 4)
+	cleared := 0
+	term.OnClearScrollback = func() {
+		cleared++
+	}
+
+	_, _ = term.Write([]byte("hello world"))
+	// CSI 3 J alone should trigger OnClearScrollback without erasing the visible screen.
+	_, _ = term.Write([]byte("\x1b[3J"))
+	if cleared != 1 {
+		t.Fatalf("expected OnClearScrollback called once, got %d", cleared)
+	}
+	if got := strings.TrimRight(readRow(term, 0), " "); got != "hello world" {
+		t.Fatalf("CSI 3 J should not erase visible screen, got %q", got)
+	}
+
+	// Standard `clear` sequence (CSI H + CSI 2 J + CSI 3 J) should erase screen and trigger OnClearScrollback.
+	_, _ = term.Write([]byte("\x1b[H\x1b[2J\x1b[3J"))
+	if cleared != 2 {
+		t.Fatalf("expected OnClearScrollback called twice, got %d", cleared)
+	}
+	if got := strings.TrimRight(readRow(term, 0), " "); got != "" {
+		t.Fatalf("expected empty row 0 after CSI 2 J, got %q", got)
+	}
+}
+
+func TestKeyEncoderStandardAndKittyProtocol(t *testing.T) {
+	term := New(80, 24)
+	defer term.Close()
+
+	// Standard mode: ArrowUp -> CSI A
+	if got := string(term.EncodeKey(KeyArrowUp, ModNone, KeyPress, 0, "")); got != "\x1b[A" {
+		t.Fatalf("standard ArrowUp = %q, want %q", got, "\x1b[A")
+	}
+	// DECCKM application cursor mode (?1h): ArrowUp -> SS3 A
+	_, _ = term.Write([]byte("\x1b[?1h"))
+	if got := string(term.EncodeKey(KeyArrowUp, ModNone, KeyPress, 0, "")); got != "\x1bOA" {
+		t.Fatalf("appCursor ArrowUp = %q, want %q", got, "\x1bOA")
+	}
+	// Standard Ctrl+A -> 0x01
+	if got := string(term.EncodeKey(KeyA, ModCtrl, KeyPress, 'a', "")); got != "\x01" {
+		t.Fatalf("standard Ctrl+A = %q, want %q", got, "\x01")
+	}
+
+	// Enable Kitty Keyboard Protocol disambiguate mode (CSI > 1 u)
+	_, _ = term.Write([]byte("\x1b[>1u"))
+	if got := string(term.EncodeKey(KeyEscape, ModNone, KeyPress, 0x1b, "")); got != "\x1b[27u" {
+		t.Fatalf("Kitty Escape = %q, want %q", got, "\x1b[27u")
+	}
+	if got := string(term.EncodeKey(KeyA, ModCtrl, KeyPress, 'a', "")); got != "\x1b[97;5u" {
+		t.Fatalf("Kitty Ctrl+A = %q, want %q", got, "\x1b[97;5u")
+	}
+}
+
+func TestNativeScrollbackAndViewport(t *testing.T) {
+	term := New(20, 4)
+	defer term.Close()
+
+	for i := 0; i < 10; i++ {
+		_, _ = term.Write([]byte("line-" + string(rune('0'+i)) + "\r\n"))
+	}
+
+	term.Lock()
+	sbRows := term.ScrollbackRows()
+	totalRows := term.TotalRows()
+	offset0 := term.ScrollOffset()
+	term.Unlock()
+
+	if sbRows <= 0 {
+		t.Fatalf("expected ScrollbackRows > 0, got %d", sbRows)
+	}
+	if totalRows != sbRows+4 {
+		t.Fatalf("expected TotalRows = %d, got %d", sbRows+4, totalRows)
+	}
+	if offset0 != 0 {
+		t.Fatalf("expected initial ScrollOffset = 0, got %d", offset0)
+	}
+
+	// Read oldest scrollback row directly
+	term.Lock()
+	row0 := term.ScrollbackRow(0)
+	term.Unlock()
+	var sb strings.Builder
+	for _, c := range row0 {
+		if c.Char != 0 {
+			sb.WriteRune(c.Char)
+		}
+	}
+	if !strings.HasPrefix(sb.String(), "line-0") {
+		t.Fatalf("ScrollbackRow(0) = %q, want prefix %q", sb.String(), "line-0")
+	}
+
+	// Scroll up 3 lines into scrollback
+	term.Lock()
+	term.ScrollViewport(-3)
+	offsetAfter := term.ScrollOffset()
+	term.Unlock()
+	if offsetAfter != 3 {
+		t.Fatalf("expected ScrollOffset = 3 after ScrollViewport(-3), got %d", offsetAfter)
+	}
+
+	// ScrollToTop and ScrollToBottom
+	term.Lock()
+	term.ScrollToTop()
+	topOffset := term.ScrollOffset()
+	term.ScrollToBottom()
+	bottomOffset := term.ScrollOffset()
+	term.Unlock()
+	if topOffset != sbRows {
+		t.Fatalf("expected ScrollToTop offset = %d, got %d", sbRows, topOffset)
+	}
+	if bottomOffset != 0 {
+		t.Fatalf("expected ScrollToBottom offset = 0, got %d", bottomOffset)
+	}
+
+	// CSI 3 J clears native scrollback
+	_, _ = term.Write([]byte("\x1b[3J"))
+	term.Lock()
+	sbAfterClear := term.ScrollbackRows()
+	term.Unlock()
+	if sbAfterClear != 0 {
+		t.Fatalf("expected ScrollbackRows = 0 after CSI 3 J, got %d", sbAfterClear)
+	}
+}
+
+func TestMouseEncoderPasteFocusColorScheme(t *testing.T) {
+	term := New(80, 24)
+	defer term.Close()
+
+	// Enable SGR mouse tracking (?1000h + ?1006h)
+	_, _ = term.Write([]byte("\x1b[?1000;1006h"))
+	seq := string(term.EncodeMouse(MousePress, MouseButtonLeft, ModNone, 15, 25, 800, 480, 10, 20, true))
+	if !strings.HasPrefix(seq, "\x1b[<0;") || !strings.HasSuffix(seq, "M") {
+		t.Fatalf("unexpected SGR mouse press sequence: %q", seq)
+	}
+
+	// Paste safety & encoding
+	if !PasteIsSafe("hello world") {
+		t.Fatal("expected plain text to be paste-safe")
+	}
+	if PasteIsSafe("rm -rf /\n") {
+		t.Fatal("expected text with newline to be unsafe for paste")
+	}
+	if got := string(EncodePaste("abc", true)); got != "\x1b[200~abc\x1b[201~" {
+		t.Fatalf("EncodePaste bracketed = %q", got)
+	}
+	if got := string(EncodePaste("abc", false)); got != "abc" {
+		t.Fatalf("EncodePaste plain = %q", got)
+	}
+
+	// Focus & color scheme reports
+	if got := string(EncodeFocus(true)); got != "\x1b[I" {
+		t.Fatalf("EncodeFocus(true) = %q, want %q", got, "\x1b[I")
+	}
+	if got := string(EncodeFocus(false)); got != "\x1b[O" {
+		t.Fatalf("EncodeFocus(false) = %q, want %q", got, "\x1b[O")
+	}
+	if got := string(EncodeColorScheme(true)); got != "\x1b[?997;1n" {
+		t.Fatalf("EncodeColorScheme(true) = %q, want %q", got, "\x1b[?997;1n")
+	}
+	if got := string(EncodeColorScheme(false)); got != "\x1b[?997;2n" {
+		t.Fatalf("EncodeColorScheme(false) = %q, want %q", got, "\x1b[?997;2n")
+	}
+}
+
+func TestGraphemesUnderlineFormatterSearchAndCallbacks(t *testing.T) {
+	term := New(40, 6)
+	defer term.Close()
+
+	var progState, progVal int
+	term.OnProgress = func(state, progress int) {
+		progState = state
+		progVal = progress
+	}
+	var notifTitle, notifBody string
+	term.OnNotification = func(title, body string) {
+		notifTitle = title
+		notifBody = body
+	}
+
+	// Enable grapheme cluster mode (?2027h) and write ZWJ family emoji + curly colored underline
+	emoji := "👨\u200d👩\u200d👧"
+	_, _ = term.Write([]byte("\x1b[?2027h" + emoji + " \x1b[4:3;58:2::255:0:128mhello\x1b[0m\r\nhello world"))
+
+	// Trigger OSC 9;4 progress report and OSC 777 desktop notification
+	_, _ = term.Write([]byte("\x1b]9;4;1;75\x07"))
+	_, _ = term.Write([]byte("\x1b]777;notify;Build;Finished\x07"))
+
+	if progState != 1 || progVal != 75 {
+		t.Fatalf("OnProgress = (%d, %d), want (1, 75)", progState, progVal)
+	}
+	if notifTitle != "Build" || notifBody != "Finished" {
+		t.Fatalf("OnNotification = (%q, %q), want (%q, %q)", notifTitle, notifBody, "Build", "Finished")
+	}
+
+	term.Lock()
+	cEmoji := term.Cell(0, 0)
+	cUnderline := term.Cell(3, 0)
+	term.Unlock()
+
+	if cEmoji.Grapheme != emoji {
+		t.Fatalf("emoji cell Grapheme = %q, want %q", cEmoji.Grapheme, emoji)
+	}
+	if cUnderline.UnderlineStyle != 3 || !cUnderline.HasUnderlineColor {
+		t.Fatalf("underline cell = style %d hasColor %v, want style 3 hasColor true", cUnderline.UnderlineStyle, cUnderline.HasUnderlineColor)
+	}
+
+	plain := term.FormatPlain()
+	if !strings.Contains(plain, "hello world") {
+		t.Fatalf("FormatPlain() missing expected text: %q", plain)
+	}
+	if matches := term.Search("hello"); matches < 2 {
+		t.Fatalf("Search(\"hello\") = %d, want >= 2", matches)
 	}
 }

@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"unicode/utf8"
 
-	rl "github.com/gen2brain/raylib-go/raylib"
+	rl "gemtty/internal/gfx"
 )
 
 type SearchBar struct {
@@ -88,21 +88,21 @@ func (s *SearchBar) Draw(font rl.Font, bounds rl.Rectangle) {
 	y := bounds.Y + 12
 	rect := rl.NewRectangle(x, y, barW, barH)
 
-	DrawCard(rect, 0.35)
-	DrawInputBox(font, rl.NewRectangle(x+4, y+4, barW-74, barH-8), s.Query, "Buscar...", true, false)
+	DrawCard(rect, roundnessForRadius(rect, 8))
+	DrawInputBox(font, rl.NewRectangle(x+4, y+4, barW-74, barH-8), s.Query, "Buscar", true, false)
 
 	if s.Query != "" {
 		status := "0/0"
-		badgeCol := Theme.Surface1
+		badgeCol := Theme.SurfaceContainerHigh
 		textCol := Theme.TextMuted
 		if s.MatchCount > 0 {
 			status = fmt.Sprintf("%d/%d", s.CurrentIdx+1, s.MatchCount)
-			badgeCol = Theme.AccentSoft
-			textCol = Theme.Accent
+			badgeCol = Theme.PrimaryContainer
+			textCol = Theme.OnPrimaryContainer
 		}
 		badge := rl.NewRectangle(x+barW-64, y+7, 56, barH-14)
-		rl.DrawRectangleRounded(badge, 0.35, 6, badgeCol)
-		sz := rl.MeasureTextEx(font, status, 13, 0)
-		rl.DrawTextEx(font, status, rl.NewVector2(badge.X+(badge.Width-sz.X)/2, badge.Y+(badge.Height-sz.Y)/2), 13, 0, textCol)
+		rl.DrawRectangleRounded(badge, 1.0, 8, badgeCol)
+		sz := rl.MeasureTextEx(font, status, TypeMonoSm, 0)
+		rl.DrawTextEx(font, status, rl.NewVector2(badge.X+(badge.Width-sz.X)/2, badge.Y+(badge.Height-sz.Y)/2), TypeMonoSm, 0, textCol)
 	}
 }

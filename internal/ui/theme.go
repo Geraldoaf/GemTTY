@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	rl "github.com/gen2brain/raylib-go/raylib"
+	rl "gemtty/internal/gfx"
 )
 
 var Theme = struct {
@@ -26,62 +26,129 @@ var Theme = struct {
 	Success      rl.Color
 	Danger       rl.Color
 	Warning      rl.Color
+
+	// GhostShell Design System semantic tokens
+	ChromeFrame             rl.Color
+	OnChromeFrame           rl.Color
+	OnChromeMuted           rl.Color
+	ChromeHover             rl.Color
+	ChromeActive            rl.Color
+	OnChromeActive          rl.Color
+	QuickBar                rl.Color
+	OnQuickBar              rl.Color
+	Surface                 rl.Color
+	SurfaceContainerLowest  rl.Color
+	SurfaceContainerLow     rl.Color
+	SurfaceContainer        rl.Color
+	SurfaceContainerHigh    rl.Color
+	SurfaceContainerHighest rl.Color
+	Outline                 rl.Color
+	OutlineVariant          rl.Color
+	Primary                 rl.Color
+	OnPrimary               rl.Color
+	PrimaryContainer        rl.Color
+	OnPrimaryContainer      rl.Color
+	Secondary               rl.Color
+	Error                   rl.Color
+	ErrorContainer          rl.Color
+	FolderBlue              rl.Color
+	FolderPurple            rl.Color
+	FolderGreen             rl.Color
+	PromptBlue              rl.Color
+	Scrim                   rl.Color
 }{
-	Base:         rl.NewColor(15, 13, 14, 255),
-	Mantle:       rl.NewColor(12, 10, 11, 255),
-	Surface0:     rl.NewColor(22, 20, 21, 255),
-	Surface1:     rl.NewColor(33, 30, 32, 255),
-	Surface2:     rl.NewColor(48, 43, 46, 255),
-	BorderSubtle: rl.NewColor(255, 250, 240, 20),
-	BorderFocus:  rl.NewColor(245, 197, 66, 220),
-	Accent:       rl.NewColor(245, 197, 66, 255),
-	AccentSoft:   rl.NewColor(245, 197, 66, 42),
-	TextPrimary:  rl.NewColor(242, 239, 234, 255),
-	TextMuted:    rl.NewColor(158, 150, 144, 255),
-	Success:      rl.NewColor(152, 209, 142, 255),
-	Danger:       rl.NewColor(242, 109, 120, 255),
-	Warning:      rl.NewColor(245, 197, 66, 255),
+	Base:         rl.NewColor(0x0E, 0x0E, 0x10, 255),
+	Mantle:       rl.NewColor(0x16, 0x17, 0x1C, 255),
+	Surface0:     rl.NewColor(0x1C, 0x1C, 0x22, 255),
+	Surface1:     rl.NewColor(0x26, 0x26, 0x2E, 255),
+	Surface2:     rl.NewColor(0x2F, 0x2F, 0x39, 255),
+	BorderSubtle: rl.NewColor(0x2A, 0x2A, 0x32, 255),
+	BorderFocus:  rl.NewColor(0x34, 0xD3, 0x99, 220),
+	Accent:       rl.NewColor(0x34, 0xD3, 0x99, 255),
+	AccentSoft:   rl.NewColor(0x34, 0xD3, 0x99, 42),
+	TextPrimary:  rl.NewColor(0xEC, 0xEC, 0xEF, 255),
+	TextMuted:    rl.NewColor(0x9E, 0x9E, 0xA8, 255),
+	Success:      rl.NewColor(0x34, 0xD3, 0x99, 255),
+	Danger:       rl.NewColor(0xFF, 0xB4, 0xAB, 255),
+	Warning:      rl.NewColor(0xFB, 0xBF, 0x24, 255),
+
+	ChromeFrame:             rl.NewColor(0x16, 0x17, 0x1C, 255),
+	OnChromeFrame:           rl.NewColor(0xEC, 0xEC, 0xEF, 255),
+	OnChromeMuted:           rl.NewColor(0x9E, 0x9E, 0xA8, 255),
+	ChromeHover:             rl.NewColor(0x22, 0x24, 0x2C, 255),
+	ChromeActive:            rl.NewColor(0x2A, 0x2E, 0x39, 255),
+	OnChromeActive:          rl.NewColor(0xFF, 0xFF, 0xFF, 255),
+	QuickBar:                rl.NewColor(0x1F, 0x22, 0x2A, 255),
+	OnQuickBar:              rl.NewColor(0xEC, 0xEC, 0xEF, 255),
+	Surface:                 rl.NewColor(0x0E, 0x0E, 0x10, 255),
+	SurfaceContainerLowest:  rl.NewColor(0x09, 0x09, 0x0B, 255),
+	SurfaceContainerLow:     rl.NewColor(0x16, 0x16, 0x1A, 255),
+	SurfaceContainer:        rl.NewColor(0x1C, 0x1C, 0x22, 255),
+	SurfaceContainerHigh:    rl.NewColor(0x26, 0x26, 0x2E, 255),
+	SurfaceContainerHighest: rl.NewColor(0x2F, 0x2F, 0x39, 255),
+	Outline:                 rl.NewColor(0x6B, 0x75, 0x70, 255),
+	OutlineVariant:          rl.NewColor(0x2A, 0x2A, 0x32, 255),
+	Primary:                 rl.NewColor(0x34, 0xD3, 0x99, 255),
+	OnPrimary:               rl.NewColor(0x00, 0x38, 0x25, 255),
+	PrimaryContainer:        rl.NewColor(0x00, 0x51, 0x37, 255),
+	OnPrimaryContainer:      rl.NewColor(0xBE, 0xFF, 0xDC, 255),
+	Secondary:               rl.NewColor(0x9D, 0xD2, 0xB6, 255),
+	Error:                   rl.NewColor(0xFF, 0xB4, 0xAB, 255),
+	ErrorContainer:          rl.NewColor(0x93, 0x00, 0x0A, 255),
+	FolderBlue:              rl.NewColor(0x60, 0xA5, 0xFA, 255),
+	FolderPurple:            rl.NewColor(0xA7, 0x8B, 0xFA, 255),
+	FolderGreen:             rl.NewColor(0x34, 0xD3, 0x99, 255),
+	PromptBlue:              rl.NewColor(0x60, 0xA5, 0xFA, 255),
+	Scrim:                   rl.NewColor(11, 12, 14, 184),
+}
+
+// roundnessForRadius converts a target pixel corner radius into DrawRectangleRounded's roundness ratio.
+func roundnessForRadius(rect rl.Rectangle, radiusPx float32) float32 {
+	minDim := rect.Width
+	if rect.Height < minDim {
+		minDim = rect.Height
+	}
+	if minDim <= 0 {
+		return 0
+	}
+	r := (radiusPx * 2) / minDim
+	if r > 1 {
+		return 1
+	}
+	return r
 }
 
 func DrawShadow(rect rl.Rectangle, roundness float32) {
-	offsets := []struct {
-		pad   float32
-		yOff  float32
-		alpha uint8
-	}{
-		{6, 5, 14},
-		{4, 3, 22},
-		{2, 2, 32},
-	}
-	for _, o := range offsets {
-		r := rl.NewRectangle(rect.X-o.pad/2, rect.Y-o.pad/2+o.yOff, rect.Width+o.pad, rect.Height+o.pad)
-		rl.DrawRectangleRounded(r, roundness, 10, rl.NewColor(0, 0, 0, o.alpha))
-	}
+	// GhostShell uses tonal layering + 1px outline-variant borders instead of heavy drop shadows.
+	r := rl.NewRectangle(rect.X, rect.Y+1, rect.Width, rect.Height)
+	rl.DrawRectangleRounded(r, roundness, 8, rl.NewColor(0, 0, 0, 48))
 }
 
 func DrawCard(rect rl.Rectangle, roundness float32) {
-	DrawShadow(rect, roundness)
-	rl.DrawRectangleRounded(rect, roundness, 10, Theme.Surface0)
-	rl.DrawRectangleRoundedLinesEx(rect, roundness, 10, 1, Theme.BorderSubtle)
+	rl.DrawRectangleRounded(rect, roundness, 10, Theme.SurfaceContainer)
+	rl.DrawRectangleRoundedLinesEx(rect, roundness, 10, 1, Theme.OutlineVariant)
 }
 
 func DrawButton(font rl.Font, rect rl.Rectangle, label string, primary, hovered bool) bool {
-	bg := Theme.Surface1
+	bg := Theme.SurfaceContainerHigh
 	fg := Theme.TextPrimary
-	border := Theme.BorderSubtle
+	border := Theme.OutlineVariant
 	if primary {
-		bg = Theme.AccentSoft
-		fg = Theme.Accent
-		border = rl.NewColor(137, 180, 250, 110)
+		bg = Theme.Primary
+		fg = Theme.OnPrimary
+		border = Theme.Primary
 		if hovered {
-			bg = rl.NewColor(137, 180, 250, 75)
+			bg = Theme.PrimaryContainer
+			fg = Theme.OnPrimaryContainer
+			border = Theme.Primary
 		}
 	} else if hovered {
-		bg = Theme.Surface2
+		bg = Theme.SurfaceContainerHighest
 	}
 
-	rl.DrawRectangleRounded(rect, 0.25, 8, bg)
-	rl.DrawRectangleRoundedLinesEx(rect, 0.25, 8, 1, border)
+	r := roundnessForRadius(rect, 6)
+	rl.DrawRectangleRounded(rect, r, 8, bg)
+	rl.DrawRectangleRoundedLinesEx(rect, r, 8, 1, border)
 
 	const fontSize = float32(13)
 	sz := rl.MeasureTextEx(font, label, fontSize, 0)
@@ -93,23 +160,24 @@ func DrawButton(font rl.Font, rect rl.Rectangle, label string, primary, hovered 
 }
 
 func DrawInputBox(font rl.Font, rect rl.Rectangle, text, placeholder string, focused, masked bool) {
-	bg := Theme.Mantle
-	border := Theme.BorderSubtle
+	bg := Theme.Surface
+	border := Theme.OutlineVariant
 	thick := float32(1)
 	if focused {
-		border = Theme.BorderFocus
+		border = Theme.Primary
 		thick = 1.5
 	}
 
-	rl.DrawRectangleRounded(rect, 0.22, 8, bg)
-	rl.DrawRectangleRoundedLinesEx(rect, 0.22, 8, thick, border)
+	r := roundnessForRadius(rect, 6)
+	rl.DrawRectangleRounded(rect, r, 8, bg)
+	rl.DrawRectangleRoundedLinesEx(rect, r, 8, thick, border)
 
 	display := text
 	if masked {
 		display = strings.Repeat("*", len([]rune(text)))
 	}
 
-	const fontSize = float32(15)
+	const fontSize = float32(13)
 	tx := rect.X + 12
 	ty := rect.Y + (rect.Height-fontSize)/2
 
@@ -125,7 +193,7 @@ func DrawInputBox(font rl.Font, rect rl.Rectangle, text, placeholder string, foc
 			sz := rl.MeasureTextEx(font, display, fontSize, 0)
 			cx += sz.X + 1
 		}
-		rl.DrawRectangle(int32(cx), int32(ty-1), 2, int32(fontSize)+2, Theme.Accent)
+		rl.DrawRectangle(int32(cx), int32(ty-1), 2, int32(fontSize)+2, Theme.Primary)
 	}
 }
 
@@ -136,13 +204,14 @@ func DrawKeycap(font rl.Font, x, y float32, key, desc string) float32 {
 	capH := float32(20)
 	capRect := rl.NewRectangle(x, y, capW, capH)
 
-	rl.DrawRectangleRounded(capRect, 0.3, 6, Theme.Surface1)
-	rl.DrawRectangleRoundedLinesEx(capRect, 0.3, 6, 1, Theme.BorderSubtle)
+	r := roundnessForRadius(capRect, 4)
+	rl.DrawRectangleRounded(capRect, r, 6, Theme.SurfaceContainerHigh)
+	rl.DrawRectangleRoundedLinesEx(capRect, r, 6, 1, Theme.OutlineVariant)
 	rl.DrawTextEx(font, key, rl.NewVector2(x+6, y+(capH-fontSize)/2), fontSize, 0, Theme.TextPrimary)
 
 	dX := x + capW + 6
-	rl.DrawTextEx(font, desc, rl.NewVector2(dX, y+(capH-fontSize)/2), fontSize, 0, Theme.TextMuted)
-	dSz := rl.MeasureTextEx(font, desc, fontSize, 0)
+	rl.DrawTextEx(font, desc, rl.NewVector2(dX, y+(capH-fontSize)/2), fontSize, 0.2, Theme.TextMuted)
+	dSz := rl.MeasureTextEx(font, desc, fontSize, 0.2)
 	return dX + dSz.X + 14
 }
 
@@ -302,6 +371,24 @@ func ApplyTheme(name string, overrides *config.ColorOverrides) {
 	Theme.TextPrimary = p.Text
 	Theme.TextMuted = p.Muted
 
+	Theme.Surface = p.Base
+	Theme.ChromeFrame = p.Mantle
+	Theme.SurfaceContainerLow = p.Mantle
+	Theme.SurfaceContainer = p.Surf0
+	Theme.QuickBar = p.Surf0
+	Theme.ChromeHover = p.Surf1
+	Theme.SurfaceContainerHigh = p.Surf1
+	Theme.ChromeActive = p.Surf2
+	Theme.SurfaceContainerHighest = p.Surf2
+	Theme.Primary = p.Accent
+	Theme.OnPrimary = rl.NewColor(0x0E, 0x0E, 0x10, 255)
+	Theme.PrimaryContainer = rl.NewColor(p.Accent.R, p.Accent.G, p.Accent.B, 55)
+	Theme.OnPrimaryContainer = p.Text
+	Theme.OnChromeFrame = p.Text
+	Theme.OnQuickBar = p.Text
+	Theme.OnChromeMuted = p.Muted
+	Theme.OnChromeActive = rl.NewColor(255, 255, 255, 255)
+
 	terminal.DefaultBGColor = p.Base
 	terminal.DefaultFGColor = p.Text
 	terminal.CursorColor = rl.NewColor(p.Accent.R, p.Accent.G, p.Accent.B, 185)
@@ -314,18 +401,26 @@ func ApplyTheme(name string, overrides *config.ColorOverrides) {
 		}
 		if c, ok := ParseHexColor(ov.Background); ok {
 			Theme.Base = c
+			Theme.Surface = c
 			terminal.DefaultBGColor = c
 		}
 		if c, ok := ParseHexColor(ov.Foreground); ok {
 			Theme.TextPrimary = c
+			Theme.OnChromeFrame = c
+			Theme.OnQuickBar = c
+			Theme.OnPrimaryContainer = c
 			terminal.DefaultFGColor = c
 		}
 		if c, ok := ParseHexColor(ov.Sidebar); ok {
 			Theme.Mantle = c
+			Theme.ChromeFrame = c
+			Theme.SurfaceContainerLow = c
 		}
 		if c, ok := ParseHexColor(ov.Accent); ok {
 			Theme.Accent = c
+			Theme.Primary = c
 			Theme.AccentSoft = rl.NewColor(c.R, c.G, c.B, 42)
+			Theme.PrimaryContainer = rl.NewColor(c.R, c.G, c.B, 55)
 			Theme.BorderFocus = rl.NewColor(c.R, c.G, c.B, 220)
 			terminal.SelectionColor = rl.NewColor(c.R, c.G, c.B, 65)
 		}

@@ -8,10 +8,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
-	rl "github.com/gen2brain/raylib-go/raylib"
+	rl "gemtty/internal/gfx"
 )
 
 type SearchMatch struct {
@@ -27,14 +28,18 @@ type CursorConfig struct {
 }
 
 type resolvedCell struct {
-	ch            rune
-	fg            rl.Color
-	bg            rl.Color
-	underline     bool
-	strikethrough bool
-	bold          bool
-	italic        bool
-	wide          bool
+	ch                rune
+	grapheme          string
+	fg                rl.Color
+	bg                rl.Color
+	underline         bool
+	underlineStyle    uint8
+	underlineColor    rl.Color
+	hasUnderlineColor bool
+	strikethrough     bool
+	bold              bool
+	italic            bool
+	wide              bool
 }
 
 type Instance struct {
@@ -51,12 +56,14 @@ type Instance struct {
 	glyphMgr       *glyphManager
 	lastByteWasEsc bool
 	exited         atomic.Bool
+	resizeMu       sync.Mutex
+	resizeTimer    *time.Timer
+	pendingRows    int
+	pendingCols    int
+	resizeClosed   bool
 	passwordPrompt atomic.Bool
 	promptTail     string
 	selection      Selection
-
-	scrollback   *Scrollback
-	scrollOffset int
 
 	searchMatches []SearchMatch
 	searchCurrent int
@@ -68,6 +75,10 @@ type Instance struct {
 
 	cursorCfg CursorConfig
 	bellAt    atomic.Int64
+
+	progressState  atomic.Int32
+	progressValue  atomic.Int32
+	OnNotification func(title, body string)
 }
 
 func NewInstance(sess session.Stream, cols, rows int) *Instance {
@@ -79,16 +90,18 @@ func NewInstance(sess session.Stream, cols, rows int) *Instance {
 		rowBuf:     make([]resolvedCell, cols),
 		parser:     newStreamParser(),
 		imgMgr:     newImageManager(),
-		glyphMgr:   newGlyphManager(),
-		scrollback: NewScrollback(DefaultScrollbackCap),
-		cursorCfg:  CursorConfig{Style: "block", Blink: true, Focused: true},
+		glyphMgr:  newGlyphManager(),
+		cursorCfg: CursorConfig{Style: "block", Blink: true, Focused: true},
 	}
 	inst.attachVTCallbacks()
 	inst.charW.Store(10)
 	inst.charH.Store(20)
 
 	go func() {
-		defer inst.exited.Store(true)
+		defer func() {
+			inst.exited.Store(true)
+			rl.Wake()
+		}()
 		buf := make([]byte, 4096)
 		for {
 			n, err := inst.Session.Read(buf)
@@ -96,6 +109,7 @@ func NewInstance(sess session.Stream, cols, rows int) *Instance {
 				return
 			}
 			inst.writeVT(buf[:n])
+			rl.Wake()
 		}
 	}()
 
@@ -133,8 +147,54 @@ func (inst *Instance) attachVTCallbacks() {
 			inst.glyphMgr.Clear()
 		}
 	}
+	inst.VT.OnClearScrollback = func() {
+		inst.selection.Clear()
+	}
 	inst.VT.OnBell = func() {
 		inst.bellAt.Store(time.Now().UnixMilli())
+	}
+	inst.VT.OnProgress = func(state, progress int) {
+		inst.progressState.Store(int32(state))
+		inst.progressValue.Store(int32(progress))
+	}
+	inst.VT.OnNotification = func(title, body string) {
+		if inst.OnNotification != nil {
+			inst.OnNotification(title, body)
+		}
+	}
+}
+
+func (inst *Instance) Progress() (state int, percent int) {
+	return int(inst.progressState.Load()), int(inst.progressValue.Load())
+}
+
+func (inst *Instance) MouseShape() int {
+	if inst.VT == nil {
+		return 0
+	}
+	inst.VT.Lock()
+	shape := inst.VT.MouseShape()
+	inst.VT.Unlock()
+	return shape
+}
+
+func (inst *Instance) ScrollPrompt(delta int) {
+	if inst.VT == nil {
+		return
+	}
+	inst.VT.Lock()
+	if inst.VT.Mode()&vt.ModeAltScreen == 0 {
+		inst.VT.ScrollPrompt(delta)
+	}
+	inst.VT.Unlock()
+}
+
+func (inst *Instance) SendFocus(focused bool) {
+	if inst.Session == nil || inst.VT == nil {
+		return
+	}
+	if seq := vt.EncodeFocus(focused); len(seq) > 0 {
+		_, _ = inst.Session.Write(seq)
 	}
 }
 
@@ -165,6 +225,14 @@ func (inst *Instance) MouseReporting() bool {
 }
 
 func (inst *Instance) PasswordPromptActive() bool {
+	if inst.VT != nil {
+		inst.VT.Lock()
+		pwd := inst.VT.PasswordInput()
+		inst.VT.Unlock()
+		if pwd {
+			return true
+		}
+	}
 	return inst.passwordPrompt.Load()
 }
 
@@ -239,30 +307,6 @@ func (inst *Instance) SetCellSize(charWidth, charHeight int) {
 	}
 }
 
-func (inst *Instance) captureTopRowToScrollback() {
-	if inst.scrollback == nil {
-		return
-	}
-	inst.VT.Lock()
-	cols, _ := inst.VT.Size()
-	if cols <= 0 {
-		inst.VT.Unlock()
-		return
-	}
-	row := make([]scrollCell, cols)
-	for x := 0; x < cols; x++ {
-		c := inst.VT.Cell(x, 0)
-		row[x] = scrollCell{
-			Char: c.Char,
-			FG:   c.FG,
-			BG:   c.BG,
-			Attr: c.Attr,
-		}
-	}
-	inst.VT.Unlock()
-	inst.scrollback.Push(row)
-}
-
 func (inst *Instance) writeVT(data []byte) {
 	if len(data) == 0 {
 		return
@@ -320,31 +364,7 @@ func (inst *Instance) writeVTChunk(data []byte) {
 	inst.VT.Unlock()
 
 	if !inst.imgMgr.hasImages(altBefore) {
-		if !altBefore && bytes.IndexByte(data, '\n') >= 0 {
-			pos := 0
-			for pos < len(data) {
-				nl := bytes.IndexByte(data[pos:], '\n')
-				if nl < 0 {
-					_, _ = inst.VT.Write(data[pos:])
-					break
-				}
-				if nl > 0 {
-					_, _ = inst.VT.Write(data[pos : pos+nl])
-				}
-				inst.VT.Lock()
-				_, curY := inst.VT.Cursor()
-				altNow := inst.VT.Mode()&vt.ModeAltScreen != 0
-				_, rowsNow := inst.VT.Size()
-				inst.VT.Unlock()
-				if !altNow && curY >= rowsNow-1 {
-					inst.captureTopRowToScrollback()
-				}
-				_, _ = inst.VT.Write([]byte{'\n'})
-				pos += nl + 1
-			}
-		} else {
-			_, _ = inst.VT.Write(data)
-		}
+		_, _ = inst.VT.Write(data)
 		inst.VT.Lock()
 		altAfter := inst.VT.Mode()&vt.ModeAltScreen != 0
 		inst.VT.Unlock()
@@ -381,9 +401,6 @@ func (inst *Instance) writeVTChunk(data []byte) {
 
 			if beforeY >= termRows-1 && afterY >= termRows-1 {
 				inst.imgMgr.scrollUp(altNow, 1)
-			}
-			if !altNow && beforeY >= termRows-1 {
-				inst.captureTopRowToScrollback()
 			}
 			pos++
 			continue
@@ -620,7 +637,33 @@ func (inst *Instance) Resize(cols, rows int) {
 		inst.rowBuf = inst.rowBuf[:cols]
 	}
 	inst.VT.Resize(cols, rows)
-	_ = inst.Session.Resize(rows, cols)
+
+	const resizeDebounce = 50 * time.Millisecond
+	inst.resizeMu.Lock()
+	if inst.resizeClosed || inst.exited.Load() {
+		inst.resizeMu.Unlock()
+		return
+	}
+	inst.pendingRows = rows
+	inst.pendingCols = cols
+	if inst.resizeTimer != nil {
+		inst.resizeTimer.Reset(resizeDebounce)
+	} else {
+		inst.resizeTimer = time.AfterFunc(resizeDebounce, func() {
+			inst.resizeMu.Lock()
+			if inst.resizeClosed || inst.exited.Load() {
+				inst.resizeMu.Unlock()
+				return
+			}
+			pr, pc := inst.pendingRows, inst.pendingCols
+			inst.resizeTimer = nil
+			inst.resizeMu.Unlock()
+			if inst.Session != nil {
+				_ = inst.Session.Resize(pr, pc)
+			}
+		})
+	}
+	inst.resizeMu.Unlock()
 }
 
 func (inst *Instance) Draw(fonts FontSet, fontSize, charWidth, charHeight int, offsetX, offsetY float32) {
@@ -669,15 +712,27 @@ func (inst *Instance) Draw(fonts FontSet, fontSize, charWidth, charHeight int, o
 				ch = ' '
 			}
 
+			ulStyle := cell.UnderlineStyle
+			if ulStyle == 0 && cell.Attr&vt.AttrUnderline != 0 {
+				ulStyle = 1
+			}
+			var ulColor rl.Color
+			if cell.HasUnderlineColor {
+				ulColor = vtColorToRaylib(cell.UnderlineColor, false)
+			}
 			row[x] = resolvedCell{
-				ch:            ch,
-				fg:            fg,
-				bg:            bg,
-				underline:     cell.Attr&vt.AttrUnderline != 0,
-				strikethrough: cell.Attr&vt.AttrStrikethrough != 0,
-				bold:          cell.Attr&vt.AttrBold != 0,
-				italic:        cell.Attr&vt.AttrItalic != 0,
-				wide:          cell.Attr&vt.AttrWide != 0,
+				ch:                ch,
+				grapheme:          cell.Grapheme,
+				fg:                fg,
+				bg:                bg,
+				underline:         ulStyle > 0,
+				underlineStyle:    ulStyle,
+				underlineColor:    ulColor,
+				hasUnderlineColor: cell.HasUnderlineColor,
+				strikethrough:     cell.Attr&vt.AttrStrikethrough != 0,
+				bold:              cell.Attr&vt.AttrBold != 0,
+				italic:            cell.Attr&vt.AttrItalic != 0,
+				wide:              cell.Attr&vt.AttrWide != 0,
 			}
 
 			if bg != activeBG {
@@ -717,7 +772,14 @@ func (inst *Instance) Draw(fonts FontSet, fontSize, charWidth, charHeight int, o
 			ulStart := -1
 			for x < inst.Cols && row[x].fg == fg && row[x].bold == bold && row[x].italic == italic {
 				ch := row[x].ch
-				if isGlyphCodepoint(ch) && inst.glyphMgr != nil {
+				if row[x].grapheme != "" {
+					drawFont := face
+					if fb, ok := fonts.FindFallback(ch); ok {
+						drawFont = fb
+					}
+					rl.DrawTextEx(drawFont, row[x].grapheme, rl.NewVector2(offsetX+float32(x*charWidth), posY), float32(fontSize), 0, fg)
+					inst.lineBuilder.WriteByte(' ')
+				} else if isGlyphCodepoint(ch) && inst.glyphMgr != nil {
 					if entry, ok := inst.glyphMgr.lookup(ch); ok {
 						spanCols := 1
 						if entry.width == 2 && x+1 < inst.Cols {
@@ -741,7 +803,7 @@ func (inst *Instance) Draw(fonts FontSet, fontSize, charWidth, charHeight int, o
 				} else if isProceduralGlyph(ch) {
 					drawProceduralGlyph(ch, offsetX+float32(x*charWidth), posY, charWidth, charHeight, fg)
 					inst.lineBuilder.WriteByte(' ')
-				} else if ch != ' ' && (row[x].wide || !fonts.HasGlyph(faceGlyphs, ch)) {
+				} else if ch != ' ' && (ch > 127 || row[x].wide || !fonts.HasGlyph(faceGlyphs, ch)) {
 					drawFont := face
 					if fb, ok := fonts.FindFallback(ch); ok {
 						drawFont = fb
@@ -759,30 +821,15 @@ func (inst *Instance) Draw(fonts FontSet, fontSize, charWidth, charHeight int, o
 				}
 
 				if row[x].underline {
-					if ulStart == -1 {
-						ulStart = x
+					ulCol := fg
+					if row[x].hasUnderlineColor {
+						ulCol = row[x].underlineColor
 					}
-				} else if ulStart != -1 {
-					rl.DrawRectangle(
-						int32(offsetX)+int32(ulStart*charWidth),
-						posYInt+int32(charHeight)-2,
-						int32((x-ulStart)*charWidth),
-						1,
-						fg,
-					)
-					ulStart = -1
+					drawCellUnderline(int32(offsetX)+int32(x*charWidth), posYInt, int32(charWidth), int32(charHeight), row[x].underlineStyle, ulCol)
 				}
 				x++
 			}
-			if ulStart != -1 {
-				rl.DrawRectangle(
-					int32(offsetX)+int32(ulStart*charWidth),
-					posYInt+int32(charHeight)-2,
-					int32((x-ulStart)*charWidth),
-					1,
-					fg,
-				)
-			}
+			_ = ulStart
 
 			if hasFontGlyphs {
 				pos := rl.NewVector2(offsetX+float32(startX*charWidth), posY)
@@ -821,7 +868,7 @@ func (inst *Instance) Draw(fonts FontSet, fontSize, charWidth, charHeight int, o
 		}
 
 		if len(inst.searchMatches) > 0 {
-			absRow := inst.ScrollbackLen() - inst.scrollOffset + y
+			absRow := inst.VT.ScrollbackRows() - inst.VT.ScrollOffset() + y
 			for idx, m := range inst.searchMatches {
 				if m.AbsRow != absRow {
 					continue
@@ -859,9 +906,10 @@ func (inst *Instance) Draw(fonts FontSet, fontSize, charWidth, charHeight int, o
 		}
 
 		if inst.selection.HasSelection() {
+			absRow := inst.VT.ScrollbackRows() - inst.VT.ScrollOffset() + y
 			selStart := -1
 			for x := 0; x < inst.Cols; x++ {
-				if inst.selection.Contains(x, y) {
+				if inst.selection.Contains(x, absRow) {
 					if selStart == -1 {
 						selStart = x
 					}
@@ -890,12 +938,14 @@ func (inst *Instance) Draw(fonts FontSet, fontSize, charWidth, charHeight int, o
 
 	cursorVisible := inst.VT.CursorVisible()
 	curX, curY := inst.VT.Cursor()
+	scrollOff := inst.VT.ScrollOffset()
+	sbLen := inst.VT.ScrollbackRows()
 	inst.VT.Unlock()
 
 	// Imagens com z >= 0 ficam na camada frontal
 	inst.imgMgr.drawLayer(altScreen, false, termRows, charWidth, charHeight, offsetX, offsetY)
 
-	if cursorVisible && inst.scrollOffset == 0 {
+	if cursorVisible && scrollOff == 0 {
 		drawCursor := true
 		if inst.cursorCfg.Focused && inst.cursorCfg.Blink {
 			if int(rl.GetTime()*1000/530)%2 == 1 {
@@ -921,18 +971,53 @@ func (inst *Instance) Draw(fonts FontSet, fontSize, charWidth, charHeight int, o
 		}
 	}
 
-	if inst.scrollOffset > 0 && inst.ScrollbackLen() > 0 {
+	if scrollOff > 0 && sbLen > 0 {
 		totalH := float32(inst.Rows * charHeight)
-		sbLen := float32(inst.ScrollbackLen())
-		totalLines := sbLen + float32(inst.Rows)
+		sbLenF := float32(sbLen)
+		totalLines := sbLenF + float32(inst.Rows)
 		thumbH := totalH * (float32(inst.Rows) / totalLines)
 		if thumbH < 18 {
 			thumbH = 18
 		}
-		ratio := 1.0 - (float32(inst.scrollOffset) / sbLen)
+		ratio := 1.0 - (float32(scrollOff) / sbLenF)
 		thumbY := offsetY + ratio*(totalH-thumbH)
 		thumbX := offsetX + float32(inst.Cols*charWidth) - 4
 		rl.DrawRectangleRounded(rl.NewRectangle(thumbX, thumbY, 3, thumbH), 0.5, 4, rl.NewColor(171, 178, 191, 140))
+	}
+}
+
+func drawCellUnderline(x, y, w, h int32, style uint8, col rl.Color) {
+	baseY := y + h - 2
+	switch style {
+	case 2: // double
+		rl.DrawRectangle(x, baseY-1, w, 1, col)
+		rl.DrawRectangle(x, baseY+1, w, 1, col)
+	case 3: // curly (undercurl)
+		for dx := int32(0); dx < w; dx += 2 {
+			segW := int32(2)
+			if dx+segW > w {
+				segW = w - dx
+			}
+			wy := baseY
+			if (dx/2)%2 == 1 {
+				wy = baseY + 1
+			}
+			rl.DrawRectangle(x+dx, wy, segW, 1, col)
+		}
+	case 4: // dotted
+		for dx := int32(0); dx < w; dx += 2 {
+			rl.DrawRectangle(x+dx, baseY, 1, 1, col)
+		}
+	case 5: // dashed
+		for dx := int32(0); dx < w; dx += 5 {
+			segW := int32(3)
+			if dx+segW > w {
+				segW = w - dx
+			}
+			rl.DrawRectangle(x+dx, baseY, segW, 1, col)
+		}
+	default: // single
+		rl.DrawRectangle(x, baseY, w, 1, col)
 	}
 }
 
@@ -952,22 +1037,41 @@ func (inst *Instance) clampCell(col, row int) CellPos {
 	return CellPos{Col: col, Row: row}
 }
 
+func (inst *Instance) viewRowToAbs(viewRow int) int {
+	inst.VT.Lock()
+	sbLen := inst.VT.ScrollbackRows()
+	scrollOff := inst.VT.ScrollOffset()
+	totalRows := inst.VT.TotalRows()
+	inst.VT.Unlock()
+
+	absRow := sbLen - scrollOff + viewRow
+	if absRow < 0 {
+		absRow = 0
+	}
+	if totalRows > 0 && absRow >= totalRows {
+		absRow = totalRows - 1
+	}
+	return absRow
+}
+
 func (inst *Instance) StartSelection(col, row, clicks int) {
 	pos := inst.clampCell(col, row)
+	absRow := inst.viewRowToAbs(pos.Row)
+	absPos := CellPos{Col: pos.Col, Row: absRow}
 	switch {
 	case clicks >= 3:
 		inst.selection = Selection{
 			Active:   true,
 			Dragging: true,
 			Mode:     SelectionLine,
-			Anchor:   CellPos{Col: 0, Row: pos.Row},
-			End:      CellPos{Col: max(0, inst.Cols-1), Row: pos.Row},
+			Anchor:   CellPos{Col: 0, Row: absRow},
+			End:      CellPos{Col: max(0, inst.Cols-1), Row: absRow},
 		}
 	case clicks == 2:
 		inst.VT.Lock()
 		rowRunes := make([]rune, inst.Cols)
 		for x := 0; x < inst.Cols; x++ {
-			rowRunes[x] = inst.visibleCellLocked(x, pos.Row).Char
+			rowRunes[x] = inst.absCellLocked(x, absRow).Char
 		}
 		inst.VT.Unlock()
 		sCol, eCol := WordBounds(rowRunes, pos.Col)
@@ -975,16 +1079,16 @@ func (inst *Instance) StartSelection(col, row, clicks int) {
 			Active:   true,
 			Dragging: true,
 			Mode:     SelectionWord,
-			Anchor:   CellPos{Col: sCol, Row: pos.Row},
-			End:      CellPos{Col: eCol, Row: pos.Row},
+			Anchor:   CellPos{Col: sCol, Row: absRow},
+			End:      CellPos{Col: eCol, Row: absRow},
 		}
 	default:
 		inst.selection = Selection{
 			Active:   true,
 			Dragging: true,
 			Mode:     SelectionChar,
-			Anchor:   pos,
-			End:      pos,
+			Anchor:   absPos,
+			End:      absPos,
 		}
 	}
 }
@@ -994,17 +1098,18 @@ func (inst *Instance) UpdateSelection(col, row int) {
 		return
 	}
 	pos := inst.clampCell(col, row)
+	absPos := CellPos{Col: pos.Col, Row: inst.viewRowToAbs(pos.Row)}
 	switch inst.selection.Mode {
 	case SelectionLine:
-		if pos.Row >= inst.selection.Anchor.Row {
+		if absPos.Row >= inst.selection.Anchor.Row {
 			inst.selection.Anchor.Col = 0
-			inst.selection.End = CellPos{Col: max(0, inst.Cols-1), Row: pos.Row}
+			inst.selection.End = CellPos{Col: max(0, inst.Cols-1), Row: absPos.Row}
 		} else {
 			inst.selection.Anchor.Col = max(0, inst.Cols-1)
-			inst.selection.End = CellPos{Col: 0, Row: pos.Row}
+			inst.selection.End = CellPos{Col: 0, Row: absPos.Row}
 		}
 	default:
-		inst.selection.End = pos
+		inst.selection.End = absPos
 	}
 }
 
@@ -1032,69 +1137,51 @@ func (inst *Instance) SelectedText() string {
 	}
 	inst.VT.Lock()
 	defer inst.VT.Unlock()
-	return inst.selection.ExtractText(inst.Cols, inst.Rows, func(col, row int) rune {
-		return inst.visibleCellLocked(col, row).Char
+	totalRows := inst.VT.TotalRows()
+	return inst.selection.ExtractText(inst.Cols, totalRows, func(col, absRow int) rune {
+		return inst.absCellLocked(col, absRow).Char
 	})
 }
 
 func (inst *Instance) ScrollLines(delta int) {
-	if inst.scrollback == nil {
-		return
-	}
 	inst.VT.Lock()
-	altScreen := inst.VT.Mode()&vt.ModeAltScreen != 0
-	inst.VT.Unlock()
-	if altScreen {
-		inst.scrollOffset = 0
+	defer inst.VT.Unlock()
+	if inst.VT.Mode()&vt.ModeAltScreen != 0 {
 		return
 	}
-	maxOff := inst.scrollback.Len()
-	inst.scrollOffset += delta
-	if inst.scrollOffset < 0 {
-		inst.scrollOffset = 0
-	}
-	if inst.scrollOffset > maxOff {
-		inst.scrollOffset = maxOff
-	}
+	inst.VT.ScrollViewport(-delta)
 }
 
 func (inst *Instance) ResetScroll() {
-	inst.scrollOffset = 0
+	inst.VT.Lock()
+	inst.VT.ScrollToBottom()
+	inst.VT.Unlock()
 }
 
 func (inst *Instance) ScrollOffset() int {
-	return inst.scrollOffset
+	inst.VT.Lock()
+	off := inst.VT.ScrollOffset()
+	inst.VT.Unlock()
+	return off
 }
 
 func (inst *Instance) ScrollbackLen() int {
-	if inst.scrollback == nil {
-		return 0
+	inst.VT.Lock()
+	n := inst.VT.ScrollbackRows()
+	inst.VT.Unlock()
+	return n
+}
+
+func (inst *Instance) absCellLocked(x, absRow int) vt.Cell {
+	row := inst.VT.ScrollbackRow(absRow)
+	if x >= 0 && x < len(row) {
+		return row[x]
 	}
-	return inst.scrollback.Len()
+	return vt.Cell{Char: ' ', FG: vt.ColorDefaultFG, BG: vt.ColorDefaultBG}
 }
 
 func (inst *Instance) visibleCellLocked(x, y int) vt.Cell {
-	sbLen := 0
-	if inst.scrollback != nil {
-		sbLen = inst.scrollback.Len()
-	}
-	absRow := sbLen - inst.scrollOffset + y
-	if absRow < 0 {
-		return vt.Cell{Char: ' ', FG: vt.ColorDefaultFG, BG: vt.ColorDefaultBG}
-	}
-	if absRow < sbLen {
-		line := inst.scrollback.Line(absRow)
-		if x >= 0 && x < len(line) {
-			c := line[x]
-			return vt.Cell{Char: c.Char, FG: c.FG, BG: c.BG, Attr: c.Attr}
-		}
-		return vt.Cell{Char: ' ', FG: vt.ColorDefaultFG, BG: vt.ColorDefaultBG}
-	}
-	vtY := absRow - sbLen
-	if vtY >= 0 && vtY < inst.Rows {
-		return inst.VT.Cell(x, vtY)
-	}
-	return vt.Cell{Char: ' ', FG: vt.ColorDefaultFG, BG: vt.ColorDefaultBG}
+	return inst.VT.Cell(x, y)
 }
 
 func (inst *Instance) FindMatches(query string) []SearchMatch {
@@ -1108,35 +1195,18 @@ func (inst *Instance) FindMatches(query string) []SearchMatch {
 	inst.VT.Lock()
 	defer inst.VT.Unlock()
 
-	sbLen := 0
-	if inst.scrollback != nil {
-		sbLen = inst.scrollback.Len()
-	}
-	totalRows := sbLen + inst.Rows
+	totalRows := inst.VT.TotalRows()
 	var matches []SearchMatch
 
 	for absRow := 0; absRow < totalRows; absRow++ {
-		var rowRunes []rune
-		if absRow < sbLen {
-			line := inst.scrollback.Line(absRow)
-			rowRunes = make([]rune, len(line))
-			for i, c := range line {
-				ch := c.Char
-				if ch == 0 {
-					ch = ' '
-				}
-				rowRunes[i] = ch
+		cells := inst.VT.ScrollbackRow(absRow)
+		rowRunes := make([]rune, len(cells))
+		for i, c := range cells {
+			ch := c.Char
+			if ch == 0 {
+				ch = ' '
 			}
-		} else {
-			vtY := absRow - sbLen
-			rowRunes = make([]rune, inst.Cols)
-			for x := 0; x < inst.Cols; x++ {
-				ch := inst.VT.Cell(x, vtY).Char
-				if ch == 0 {
-					ch = ' '
-				}
-				rowRunes[x] = ch
-			}
+			rowRunes[i] = ch
 		}
 
 		lowerLine := strings.ToLower(string(rowRunes))
@@ -1160,8 +1230,10 @@ func (inst *Instance) SetSearchHighlights(matches []SearchMatch, currentIdx int)
 }
 
 func (inst *Instance) ScrollToAbsRow(absRow int) {
-	sbLen := inst.ScrollbackLen()
-	totalRows := sbLen + inst.Rows
+	inst.VT.Lock()
+	defer inst.VT.Unlock()
+	sbLen := inst.VT.ScrollbackRows()
+	totalRows := inst.VT.TotalRows()
 	if absRow < 0 || absRow >= totalRows {
 		return
 	}
@@ -1172,7 +1244,8 @@ func (inst *Instance) ScrollToAbsRow(absRow int) {
 	if targetOffset > sbLen {
 		targetOffset = sbLen
 	}
-	inst.scrollOffset = targetOffset
+	curOffset := inst.VT.ScrollOffset()
+	inst.VT.ScrollViewport(curOffset - targetOffset)
 }
 
 func (inst *Instance) URLAt(col, row int) (string, int, int) {
@@ -1227,6 +1300,14 @@ func (inst *Instance) WorkingDir() string {
 }
 
 func (inst *Instance) Close() {
+	inst.resizeMu.Lock()
+	inst.resizeClosed = true
+	if inst.resizeTimer != nil {
+		inst.resizeTimer.Stop()
+		inst.resizeTimer = nil
+	}
+	inst.resizeMu.Unlock()
+
 	_ = inst.Session.Close()
 	inst.imgMgr.close()
 	inst.imgMgr.unloadAll()

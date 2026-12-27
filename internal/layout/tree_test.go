@@ -3,7 +3,7 @@ package layout
 import (
 	"testing"
 
-	rl "github.com/gen2brain/raylib-go/raylib"
+	rl "gemtty/internal/gfx"
 )
 
 func TestSplitDwindleAlternatesByAspectRatio(t *testing.T) {

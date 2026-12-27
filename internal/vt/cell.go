@@ -86,11 +86,15 @@ const (
 
 // Cell represents a single character cell on the terminal grid.
 type Cell struct {
-	Char   rune
-	FG     Color
-	BG     Color
-	Attr   Attr
-	LinkID uint32
+	Char              rune
+	Grapheme          string // non-empty only when the cell has >1 codepoint (ZWJ emoji, combining marks)
+	FG                Color
+	BG                Color
+	Attr              Attr
+	UnderlineStyle    uint8 // GhosttySgrUnderline: 0=none, 1=single, 2=double, 3=curly, 4=dotted, 5=dashed
+	UnderlineColor    Color
+	HasUnderlineColor bool
+	LinkID            uint32
 }
 
 func blankCell(fg, bg Color) Cell {

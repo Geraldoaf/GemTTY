@@ -21,7 +21,7 @@ import (
 	"sync"
 	"time"
 
-	rl "github.com/gen2brain/raylib-go/raylib"
+	rl "gemtty/internal/gfx"
 )
 
 const (
@@ -579,11 +579,15 @@ upload:
 			if img.advanceAnimation(now) {
 				rl.UpdateTexture(img.tex, img.frames[img.frameIdx].pixels)
 				runtime.KeepAlive(img.frames[img.frameIdx].pixels)
+				rl.RequestRedraw()
+			} else if len(img.frames) > 1 && !img.animFinished {
+				rl.RequestRedraw()
 			}
 			continue
 		}
 		if len(img.frames) > 1 {
 			if uploads >= maxUploadsPerFrame {
+				rl.RequestRedraw()
 				continue
 			}
 			rlImg := rl.NewImage(img.frames[0].pixels, int32(img.pixelW), int32(img.pixelH), 1, rl.UncompressedR8g8b8a8)
@@ -595,6 +599,7 @@ upload:
 			img.frameIdx = 0
 			img.nextFrameAt = now.Add(img.frames[0].delay)
 			uploads++
+			rl.RequestRedraw()
 			continue
 		}
 		if img.pixels == nil {

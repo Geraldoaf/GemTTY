@@ -3,7 +3,7 @@ package terminal
 import (
 	"testing"
 
-	rl "github.com/gen2brain/raylib-go/raylib"
+	rl "gemtty/internal/gfx"
 )
 
 func TestFontSetHasGlyph(t *testing.T) {

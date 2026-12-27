@@ -3,7 +3,7 @@ package terminal
 import (
 	"gemtty/internal/vt"
 
-	rl "github.com/gen2brain/raylib-go/raylib"
+	rl "gemtty/internal/gfx"
 )
 
 var (

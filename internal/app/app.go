@@ -18,7 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	rl "github.com/gen2brain/raylib-go/raylib"
+	rl "gemtty/internal/gfx"
 )
 
 type shaderPreset struct {
@@ -58,6 +58,7 @@ type App struct {
 	nextCustomGroupNum int
 	draggingSplit      *layout.Node
 	selectingPaneID    int
+	lastAutoScrollTime time.Time
 	lastClickTime      time.Time
 	lastClickCol       int
 	lastClickRow       int
@@ -86,7 +87,7 @@ func New(cfg config.Config, fonts terminal.FontSet, reloadFont func(string, int)
 
 	font := fonts.Regular
 	glyphSize := rl.MeasureTextEx(font, "M", float32(cfg.FontSize), 0)
-	charWidth, charHeight := int(glyphSize.X), int(glyphSize.Y)
+	charWidth, charHeight := int(math.Ceil(float64(glyphSize.X))), int(math.Ceil(float64(glyphSize.Y)))
 	if charWidth <= 0 {
 		charWidth = 10
 	}
@@ -96,6 +97,7 @@ func New(cfg config.Config, fonts terminal.FontSet, reloadFont func(string, int)
 
 	ui.RegisterCustomThemes(config.LoadCustomThemes())
 	ui.ApplyTheme(cfg.Theme, cfg.Colors)
+	ui.InitTypography(fonts.Regular)
 
 	opacity := clampOpacity(cfg.BackgroundOpacity)
 	bgColor := bgColorWithOpacity(opacity)
@@ -141,6 +143,10 @@ func New(cfg config.Config, fonts terminal.FontSet, reloadFont func(string, int)
 		nextCustomGroupNum: 1,
 		lastWinW:           rl.GetRenderWidth(),
 		lastWinH:           rl.GetRenderHeight(),
+	}
+	if sb, ok := application.sessionUI.(*ui.Sidebar); ok {
+		sb.SetConfigWidth(config.ClampSidebarWidth(cfg.SidebarWidth))
+		sb.SetDefaultState(cfg.SidebarDefaultState)
 	}
 	if initialToast != "" {
 		application.showToast(initialToast)
@@ -251,6 +257,7 @@ func (app *App) buildSessionItems() []ui.SessionItem {
 				customName = group.customName
 			}
 		}
+		progState, progVal := pane.instance.Progress()
 		items[idx] = ui.SessionItem{
 			ID:              pane.id,
 			Title:           pane.instance.Title(),
@@ -258,6 +265,8 @@ func (app *App) buildSessionItems() []ui.SessionItem {
 			CustomGroupID:   pane.customGroupID,
 			CustomGroupName: customName,
 			IsBusy:          pane.instance.IsBusy(),
+			ProgressState:   progState,
+			ProgressValue:   progVal,
 		}
 	}
 	return items
@@ -370,6 +379,21 @@ func (app *App) spawnPane(customGroupID, workDir string, enableTiling bool) erro
 	}
 
 	inst := terminal.NewInstance(sess, cols, rows)
+	inst.OnNotification = func(title, body string) {
+		if !app.cfg.IsDesktopNotifications() {
+			return
+		}
+		msg := strings.TrimSpace(body)
+		if title = strings.TrimSpace(title); title != "" && msg != "" {
+			msg = title + ": " + msg
+		} else if title != "" {
+			msg = title
+		}
+		if msg != "" {
+			app.showToast(msg)
+		}
+	}
+	inst.VT.SetScrollbackMaxLines(app.cfg.ScrollbackLines)
 	inst.SetCellSize(app.charWidth, app.charHeight)
 
 	pane := &paneState{
@@ -469,6 +493,12 @@ func (app *App) focusPane(paneID int) {
 	if _, ok := app.paneByID[paneID]; !ok {
 		return
 	}
+	prevID := app.activePaneID
+	if prevID != paneID {
+		if prev := app.paneByID[prevID]; prev != nil && prev.instance != nil {
+			prev.instance.SendFocus(false)
+		}
+	}
 	app.activePaneID = paneID
 	app.draggingSplit = nil
 	if group := app.activeGroup(); group != nil {
@@ -476,11 +506,14 @@ func (app *App) focusPane(paneID int) {
 	}
 	if pane := app.activePane(); pane != nil {
 		pane.hasLastCursor = false
+		if prevID != paneID && pane.instance != nil {
+			pane.instance.SendFocus(true)
+		}
 	}
 }
 
 func (app *App) requestClosePane(paneID int) {
-	if pane := app.paneByID[paneID]; pane != nil && pane.instance.IsBusy() {
+	if pane := app.paneByID[paneID]; pane != nil && (app.cfg.ConfirmClose || pane.instance.IsBusy()) {
 		app.confirmClosePaneID = paneID
 		app.confirmQuit = false
 		return
@@ -598,14 +631,15 @@ func (app *App) applyFont(family string, newSize int) {
 	app.cfg.FontSize = newSize
 
 	glyphSize := rl.MeasureTextEx(app.font, "M", float32(newSize), 0)
-	if int(glyphSize.X) > 0 {
-		app.charWidth = int(glyphSize.X)
+	if cw := int(math.Ceil(float64(glyphSize.X))); cw > 0 {
+		app.charWidth = cw
 	}
-	if int(glyphSize.Y) > 0 {
-		app.charHeight = int(glyphSize.Y)
+	if ch := int(math.Ceil(float64(glyphSize.Y))); ch > 0 {
+		app.charHeight = ch
 	}
 	app.resetCursorAnimations()
 	app.resizeAllPanes()
+	rl.RequestRedraw()
 	if family == "" {
 		app.showToast(fmt.Sprintf("Fonte: JetBrains Mono (%dpx)", newSize))
 	} else {
@@ -682,6 +716,12 @@ func (app *App) cycleShader(step int) {
 		app.showToast("Erro shader: " + errMsg)
 		return
 	}
+	if len(preset.paths) == 0 {
+		app.cfg.Shaders = nil
+	} else {
+		app.cfg.Shaders = append([]string(nil), preset.paths...)
+	}
+	rl.RequestRedraw()
 	app.showToast(fmt.Sprintf("Shader (%d/%d): %s", app.presetIdx+1, totalPresets, app.pipeline.ActiveSummary()))
 }
 
@@ -742,6 +782,23 @@ func (app *App) handleSettingsAction(action ui.SettingsAction) {
 	}
 	if action.SetFontFamily != nil {
 		app.applyFont(*action.SetFontFamily, app.cfg.FontSize)
+	}
+	if action.FontSizeDelta != 0 {
+		app.adjustFontSize(action.FontSizeDelta)
+	}
+	if action.ResetKeybinds {
+		app.cfg.Keybindings = nil
+		app.showToast("Atalhos restaurados")
+	}
+	if action.ConfigChanged {
+		app.applyLiveConfig()
+	}
+	if action.ShellChanged {
+		disp := app.cfg.Shell
+		if disp == "" {
+			disp = "$SHELL (Padrao)"
+		}
+		app.showToast("Shell: " + disp + " (novas abas)")
 	}
 	if action.ThemeStep != 0 {
 		themes := ui.AvailableThemes()
@@ -891,6 +948,11 @@ func (app *App) mouseToCell(paneRect rl.Rectangle, mouse rl.Vector2) (int, int) 
 }
 
 func (app *App) handlePaneMouseInteraction() bool {
+	if sb, ok := app.sessionUI.(*ui.Sidebar); ok {
+		if _, dragging := sb.DraggingPane(); dragging {
+			return false
+		}
+	}
 	group := app.activeGroup()
 	mouse := rl.GetMousePosition()
 	termBounds := app.terminalBounds()
@@ -927,6 +989,30 @@ func (app *App) handlePaneMouseInteraction() bool {
 		if rl.IsMouseButtonDown(rl.MouseLeftButton) {
 			for _, p := range panes {
 				if p.PaneID == app.selectingPaneID {
+					if wheel := rl.GetMouseWheelMove(); wheel != 0 {
+						pane.instance.ScrollLines(int(wheel * float32(app.cfg.ScrollMultiplier)))
+					}
+					if mouse.Y < p.Rect.Y {
+						rl.RequestRedraw()
+						if time.Since(app.lastAutoScrollTime) >= 45*time.Millisecond {
+							lines := max(1, int((p.Rect.Y-mouse.Y)/float32(max(1, app.charHeight))))
+							if lines > 5 {
+								lines = 5
+							}
+							pane.instance.ScrollLines(lines)
+							app.lastAutoScrollTime = time.Now()
+						}
+					} else if mouse.Y > p.Rect.Y+p.Rect.Height {
+						rl.RequestRedraw()
+						if time.Since(app.lastAutoScrollTime) >= 45*time.Millisecond {
+							lines := max(1, int((mouse.Y-(p.Rect.Y+p.Rect.Height))/float32(max(1, app.charHeight))))
+							if lines > 5 {
+								lines = 5
+							}
+							pane.instance.ScrollLines(-lines)
+							app.lastAutoScrollTime = time.Now()
+						}
+					}
 					col, row := app.mouseToCell(p.Rect, mouse)
 					pane.instance.UpdateSelection(col, row)
 					break
@@ -935,9 +1021,26 @@ func (app *App) handlePaneMouseInteraction() bool {
 			return true
 		}
 		pane.instance.FinishSelection()
-		app.copySelection(pane.instance)
+		if app.cfg.IsCopyOnSelect() {
+			app.copySelection(pane.instance)
+		}
 		app.selectingPaneID = 0
 		return true
+	}
+
+	if rl.CheckCollisionPointRec(mouse, termBounds) {
+		hoveredShape := 0
+		for _, pane := range panes {
+			if rl.CheckCollisionPointRec(mouse, pane.Rect) {
+				if target := app.paneByID[pane.PaneID]; target != nil && target.instance != nil {
+					hoveredShape = target.instance.MouseShape()
+				}
+				break
+			}
+		}
+		rl.SetMouseCursor(hoveredShape)
+	} else {
+		rl.SetMouseCursor(0)
 	}
 
 	ctrlHeld := rl.IsKeyDown(rl.KeyLeftControl) || rl.IsKeyDown(rl.KeyRightControl)
@@ -973,7 +1076,7 @@ func (app *App) handlePaneMouseInteraction() bool {
 						}
 						target.instance.SendMouseSGR(btn, col, row, false)
 					} else {
-						target.instance.ScrollLines(int(wheel * 3))
+						target.instance.ScrollLines(int(wheel * float32(app.cfg.ScrollMultiplier)))
 					}
 				}
 				return true
@@ -1061,7 +1164,8 @@ func (app *App) handlePaneMouseInteraction() bool {
 			app.lastClickRow = row
 			target.instance.StartSelection(col, row, app.clickCount)
 			app.selectingPaneID = pane.PaneID
-			return false
+			app.lastAutoScrollTime = time.Time{}
+			return true
 		}
 	}
 	return false
@@ -1391,10 +1495,20 @@ func (app *App) Update() {
 	} else if ctrlHeld && shiftHeld && rl.IsKeyPressed(rl.KeyR) {
 		app.reloadShadersAndConfig()
 		uiShortcutUsed = true
-	} else if ctrlHeld && shiftHeld && (rl.IsKeyPressed(rl.KeyUp) || rl.IsKeyPressedRepeat(rl.KeyUp)) {
+	} else if ctrlHeld && shiftHeld && !altHeld && (rl.IsKeyPressed(rl.KeyUp) || rl.IsKeyPressedRepeat(rl.KeyUp)) {
+		if focused := app.activePane(); focused != nil && focused.instance != nil {
+			focused.instance.ScrollPrompt(-1)
+		}
+		uiShortcutUsed = true
+	} else if ctrlHeld && shiftHeld && !altHeld && (rl.IsKeyPressed(rl.KeyDown) || rl.IsKeyPressedRepeat(rl.KeyDown)) {
+		if focused := app.activePane(); focused != nil && focused.instance != nil {
+			focused.instance.ScrollPrompt(1)
+		}
+		uiShortcutUsed = true
+	} else if ctrlHeld && shiftHeld && altHeld && (rl.IsKeyPressed(rl.KeyUp) || rl.IsKeyPressedRepeat(rl.KeyUp)) {
 		app.adjustOpacity(0.05)
 		uiShortcutUsed = true
-	} else if ctrlHeld && shiftHeld && (rl.IsKeyPressed(rl.KeyDown) || rl.IsKeyPressedRepeat(rl.KeyDown)) {
+	} else if ctrlHeld && shiftHeld && altHeld && (rl.IsKeyPressed(rl.KeyDown) || rl.IsKeyPressedRepeat(rl.KeyDown)) {
 		app.adjustOpacity(-0.05)
 		uiShortcutUsed = true
 	} else if ctrlHeld && rl.IsKeyPressed(rl.KeyTab) && len(app.panes) > 1 {
@@ -1465,8 +1579,8 @@ func (app *App) buildFrameUniforms(pane *paneState, paneRect, termBounds rl.Rect
 
 		if curVisible {
 			curRect = rl.NewRectangle(
-				(paneRect.X-termBounds.X)+10+float32(curX*app.charWidth),
-				(paneRect.Y-termBounds.Y)+6+float32(curY*app.charHeight),
+				paneRect.X+10+float32(curX*app.charWidth),
+				paneRect.Y+6+float32(curY*app.charHeight),
 				float32(app.charWidth),
 				float32(app.charHeight),
 			)
@@ -1483,7 +1597,6 @@ func (app *App) buildFrameUniforms(pane *paneState, paneRect, termBounds rl.Rect
 	}
 
 	mouse := rl.GetMousePosition()
-	termMouse := rl.NewVector2(mouse.X-termBounds.X, mouse.Y-termBounds.Y)
 
 	var prevRect rl.Rectangle
 	var moveTime float32
@@ -1496,7 +1609,7 @@ func (app *App) buildFrameUniforms(pane *paneState, paneRect, termBounds rl.Rect
 		Cursor:         curRect,
 		PrevCursor:     prevRect,
 		CursorMoveTime: moveTime,
-		Mouse:          termMouse,
+		Mouse:          mouse,
 		Opacity:        app.opacity,
 	}
 }
@@ -1543,8 +1656,9 @@ func (app *App) drawPaneBorders(group *groupState, panes []layout.PaneBounds, ga
 
 func (app *App) Draw() {
 	rl.BeginDrawing()
-	// Limpa com Blank (alpha 0) para que UI e terminal controlem o próprio alpha sem duplicação
-	rl.ClearBackground(rl.Blank)
+	frameBG := ui.Theme.ChromeFrame
+	frameBG.A = uint8(math.Round(float64(clampOpacity(app.opacity)) * 255))
+	rl.ClearBackground(frameBG)
 
 	tiledMap := make(map[string]bool, len(app.groups))
 	for groupKey, group := range app.groups {
@@ -1562,12 +1676,25 @@ func (app *App) Draw() {
 		RenameBuffer:     app.renameBuffer,
 	}
 
+	uiFont := ui.FontOr(ui.Typography.Body, app.font)
 	openedSettingsThisFrame := false
-	action := app.sessionUI.Draw(app.font, state)
+	action := app.sessionUI.Draw(uiFont, state)
 	if !app.settings.IsOpen {
 		if action.OpenSettings {
 			app.settings.Toggle()
 			openedSettingsThisFrame = true
+		}
+		if action.OpenVault {
+			app.vaultModal.Toggle()
+		}
+		if action.SetSessionUI != "" && action.SetSessionUI != app.cfg.SessionUI {
+			app.cfg.SessionUI = action.SetSessionUI
+			app.sessionUI = ui.NewSessionUI(app.cfg.SessionUI)
+			if sb, ok := app.sessionUI.(*ui.Sidebar); ok {
+				sb.SetConfigWidth(config.ClampSidebarWidth(app.cfg.SidebarWidth))
+				sb.SetDefaultState(app.cfg.SidebarDefaultState)
+			}
+			app.resizeAllPanes()
 		}
 		if action.StartRenameKey != "" {
 			if group, ok := app.groups[action.StartRenameKey]; ok && group.isCustom {
@@ -1606,6 +1733,9 @@ func (app *App) Draw() {
 				app.showToast("Sessao movida")
 			}
 		}
+		if action.DropSplitPaneID > 0 {
+			app.dropPaneOntoTerminal(action.DropSplitPaneID, action.DropPos)
+		}
 	}
 
 	group := app.activeGroup()
@@ -1643,26 +1773,50 @@ func (app *App) Draw() {
 		})
 	}
 
+	const wellRadius = float32(10)
+	wellRoundness := float32(0)
+	minDim := termBounds.Width
+	if termBounds.Height < minDim {
+		minDim = termBounds.Height
+	}
+	if minDim > 0 {
+		wellRoundness = (wellRadius * 2) / minDim
+		if wellRoundness > 1 {
+			wellRoundness = 1
+		}
+	}
+
 	uniforms := app.buildFrameUniforms(app.activePane(), focusedRect, termBounds)
-	app.pipeline.RenderTerminalPanes(termBounds, paneDraws, uniforms)
-	app.drawPaneBorders(group, paneLayouts, gaps)
-	app.drawVisualBells(paneLayouts)
+	rl.DrawRectangleRounded(termBounds, wellRoundness, 10, ui.Theme.Surface)
+	rl.BeginRoundedScissorMode(
+		int32(termBounds.X), int32(termBounds.Y),
+		int32(termBounds.Width), int32(termBounds.Height),
+		[4]float32{wellRadius, wellRadius, wellRadius, wellRadius},
+	)
+	if app.settings.IsOpen {
+		cfgAction := app.settings.Draw(uiFont, termBounds, &app.cfg, app.opacity, app.pipeline.ActiveSummary(), app.availableFonts)
+		if !openedSettingsThisFrame {
+			app.handleSettingsAction(cfgAction)
+		}
+		app.pipeline.SyncShaders(termBounds, uniforms)
+	} else {
+		app.pipeline.RenderTerminalPanes(termBounds, paneDraws, uniforms)
+		app.drawPaneBorders(group, paneLayouts, gaps)
+		app.drawVisualBells(paneLayouts)
+	}
+	rl.EndScissorMode()
+	rl.DrawRectangleRoundedLinesEx(termBounds, wellRoundness, 10, 1, ui.Theme.OutlineVariant)
 
 	render.BeginOverlayBlend()
-	app.searchBar.Draw(app.font, focusedRect)
-
-	if app.settings.IsOpen && !openedSettingsThisFrame {
-		cfgAction := app.settings.Draw(app.font, app.cfg.SessionUI, app.opacity, app.pipeline.ActiveSummary(), app.cfg.Theme, app.cfg.FontFamily, app.availableFonts, app.cfg.PaneGap, app.cfg.PaneBorderSize)
-		app.handleSettingsAction(cfgAction)
+	if !app.settings.IsOpen {
+		app.searchBar.Draw(uiFont, focusedRect)
 	}
 	if app.vaultModal.Open {
-		vAct := app.vaultModal.Draw(app.font, app.vault.Exists(), app.vault.IsUnlocked(), app.vault.Entries())
+		vAct := app.vaultModal.Draw(uiFont, app.vault.Exists(), app.vault.IsUnlocked(), app.vault.Entries())
 		app.handleVaultAction(vAct)
 	}
 	app.drawConfirmModal()
-	if sb, ok := app.sessionUI.(*ui.Sidebar); ok && sb.IsPinned() {
-		rl.DrawRectangleRoundedLinesEx(termBounds, 0.02, 10, 1.5, rl.NewColor(255, 250, 240, 36))
-	}
+	app.drawDragSplitPreview(termBounds, paneLayouts)
 	rl.EndBlendMode()
 
 	app.drawToast()
@@ -1671,6 +1825,9 @@ func (app *App) Draw() {
 }
 
 func (app *App) drawVisualBells(panes []layout.PaneBounds) {
+	if app.cfg.Bell == "none" {
+		return
+	}
 	const bellDuration = 220 * time.Millisecond
 	render.BeginOverlayBlend()
 	defer rl.EndBlendMode()
@@ -1786,9 +1943,145 @@ func (app *App) drawToast() {
 	rl.EndBlendMode()
 }
 
+func (app *App) drawDragSplitPreview(termBounds rl.Rectangle, paneLayouts []layout.PaneBounds) {
+	sb, ok := app.sessionUI.(*ui.Sidebar)
+	if !ok {
+		return
+	}
+	dragPaneID, active := sb.DraggingPane()
+	if !active || dragPaneID == 0 {
+		return
+	}
+	mouse := rl.GetMousePosition()
+	if !rl.CheckCollisionPointRec(mouse, termBounds) {
+		return
+	}
+	for _, p := range paneLayouts {
+		if p.PaneID == dragPaneID || !rl.CheckCollisionPointRec(mouse, p.Rect) {
+			continue
+		}
+		zone := computeSplitDropZone(p.Rect, mouse)
+		if zone == dropZoneNone {
+			return
+		}
+		preview := dropZonePreviewRect(p.Rect, zone)
+		fill := ui.Theme.Accent
+		fill.A = 65
+		border := ui.Theme.Accent
+		border.A = 220
+		rl.DrawRectangleRounded(preview, 0.03, 6, fill)
+		rl.DrawRectangleRoundedLinesEx(preview, 0.03, 6, 2.0, border)
+		return
+	}
+}
+
+func (app *App) dropPaneOntoTerminal(draggedPaneID int, dropPos rl.Vector2) bool {
+	draggedPane := app.paneByID[draggedPaneID]
+	if draggedPane == nil {
+		return false
+	}
+	termBounds := app.terminalBounds()
+	if !rl.CheckCollisionPointRec(dropPos, termBounds) {
+		return false
+	}
+	targetGroup := app.activeGroup()
+	if targetGroup == nil {
+		return false
+	}
+	paneLayouts, _ := targetGroup.computeLayout(termBounds, app.cfg.PaneGap, app.activePaneID)
+
+	var targetPaneID int
+	var targetRect rl.Rectangle
+	for _, p := range paneLayouts {
+		if rl.CheckCollisionPointRec(dropPos, p.Rect) {
+			targetPaneID = p.PaneID
+			targetRect = p.Rect
+			break
+		}
+	}
+	if targetPaneID == 0 || targetPaneID == draggedPaneID {
+		return false
+	}
+
+	zone := computeSplitDropZone(targetRect, dropPos)
+	if zone == dropZoneNone {
+		return false
+	}
+
+	// Ensure draggedPane and targetGroup share the same group so syncGroups keeps them together.
+	oldGroupKey := app.paneGroupKey[draggedPaneID]
+	if targetGroup.isCustom {
+		draggedPane.customGroupID = targetGroup.key
+	} else if oldGroupKey != targetGroup.key {
+		app.nextCustomGroupNum++
+		newKey := fmt.Sprintf("custom:%d", app.nextCustomGroupNum)
+		newGroup := &groupState{
+			key:           newKey,
+			isCustom:      true,
+			customName:    fmt.Sprintf("Workspace %d", app.nextCustomGroupNum),
+			tiled:         true,
+			root:          targetGroup.root,
+			focusedPaneID: targetPaneID,
+		}
+		for _, p := range app.panes {
+			if app.paneGroupKey[p.id] == targetGroup.key {
+				p.customGroupID = newKey
+			}
+		}
+		draggedPane.customGroupID = newKey
+		app.groups[newKey] = newGroup
+		targetGroup.root = nil
+		targetGroup = newGroup
+	}
+
+	// Detach draggedPaneID from its previous layout tree (or current tree if already in targetGroup).
+	if oldGroup, ok := app.groups[oldGroupKey]; ok && oldGroup != nil && oldGroup != targetGroup {
+		var nextFocus int
+		oldGroup.root, nextFocus, _ = layout.RemovePane(oldGroup.root, draggedPaneID)
+		if oldGroup.focusedPaneID == draggedPaneID {
+			oldGroup.focusedPaneID = nextFocus
+		}
+	}
+	targetGroup.root, _, _ = layout.RemovePane(targetGroup.root, draggedPaneID)
+	if targetGroup.root == nil {
+		targetGroup.root = layout.NewLeaf(targetPaneID)
+	}
+
+	nextRoot, ok := splitInsertOnSide(targetGroup.root, targetPaneID, draggedPaneID, zone)
+	if !ok {
+		return false
+	}
+	targetGroup.root = nextRoot
+	targetGroup.tiled = true
+	targetGroup.zoomed = false
+	targetGroup.focusedPaneID = draggedPaneID
+
+	app.syncGroups()
+	app.focusPane(draggedPaneID)
+	app.resizeAllPanes()
+	app.showToast("Tela dividida")
+	return true
+}
+
+func (app *App) applyLiveConfig() {
+	rl.SetBackgroundBlur(app.cfg.Blur, app.cfg.BlurRadius)
+	rl.SetTargetFPS(int32(app.cfg.TargetFPS))
+	if sb, ok := app.sessionUI.(*ui.Sidebar); ok {
+		sb.SetConfigWidth(app.cfg.SidebarWidth)
+		sb.SetDefaultState(app.cfg.SidebarDefaultState)
+	}
+	for _, pane := range app.panes {
+		if pane != nil && pane.instance != nil && pane.instance.VT != nil {
+			pane.instance.VT.SetScrollbackMaxLines(app.cfg.ScrollbackLines)
+		}
+	}
+	app.resizeAllPanes()
+}
+
 func (app *App) Close() {
 	for _, pane := range app.panes {
 		pane.instance.Close()
 	}
+	ui.Typography.Unload()
 	app.pipeline.Close()
 }

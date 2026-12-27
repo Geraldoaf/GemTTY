@@ -166,3 +166,76 @@ func TestSaveAndLoadRoundTrip(t *testing.T) {
 		t.Fatalf("Shaders carregadas divergem: %v", loaded.Shaders)
 	}
 }
+
+func TestNewConfigFieldsDefaultsAndClamping(t *testing.T) {
+	xdgDir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", xdgDir)
+
+	// Defaults when config.json does not exist
+	def := Load()
+	if def.WindowPaddingX != 10 || def.WindowPaddingY != 6 {
+		t.Fatalf("unexpected default window padding: %d, %d", def.WindowPaddingX, def.WindowPaddingY)
+	}
+	if def.LineHeight != 1.0 || def.LetterSpacing != 0.0 {
+		t.Fatalf("unexpected default typography: lh=%v ls=%v", def.LineHeight, def.LetterSpacing)
+	}
+	if def.Blur != false || def.BlurRadius != 4.0 {
+		t.Fatalf("unexpected default blur: %v %v", def.Blur, def.BlurRadius)
+	}
+	if def.SidebarDefaultState != "auto-hide" || def.SidebarWidth != 228 {
+		t.Fatalf("unexpected default sidebar: %q %v", def.SidebarDefaultState, def.SidebarWidth)
+	}
+	if def.ScrollbackLines != 10000 || def.ScrollMultiplier != 3 || def.Bell != "visual" {
+		t.Fatalf("unexpected default terminal opts: sb=%d mult=%d bell=%q", def.ScrollbackLines, def.ScrollMultiplier, def.Bell)
+	}
+	if !def.IsCopyOnSelect() || !def.IsDesktopNotifications() || !def.IsUnsafePasteWarning() || !def.IsInheritWorkingDir() || !def.IsWindowDecorations() {
+		t.Fatal("expected nil bool pointer helpers to default to true")
+	}
+	if kb := DefaultKeybindings(); len(kb) == 0 || kb["settings"] != "Ctrl+," {
+		t.Fatalf("unexpected DefaultKeybindings: %v", kb)
+	}
+
+	// Out-of-range values should clamp on Save + Load
+	f := false
+	raw := Config{
+		WindowPaddingX:      999,
+		WindowPaddingY:      -5,
+		LineHeight:          5.0,
+		LetterSpacing:       -10.0,
+		Blur:                true,
+		BlurRadius:          100.0,
+		SidebarDefaultState: "INVALID",
+		SidebarWidth:        50,
+		ScrollbackLines:     10,
+		ScrollMultiplier:    99,
+		Bell:                "bogus",
+		CopyOnSelect:        &f,
+		ConfirmClose:        true,
+		WorkingDirectory:    "/tmp",
+		Keybindings:         map[string]string{"find": "Ctrl+F"},
+		Env:                 map[string]string{"FOO": "bar"},
+		FontFallback:        []string{"Noto Color Emoji"},
+	}
+	if err := Save(raw); err != nil {
+		t.Fatalf("Save failed: %v", err)
+	}
+	got := Load()
+	if got.WindowPaddingX != 48 || got.WindowPaddingY != 0 {
+		t.Fatalf("padding clamp failed: %d, %d", got.WindowPaddingX, got.WindowPaddingY)
+	}
+	if got.LineHeight != 2.0 || got.LetterSpacing != -2.0 || got.BlurRadius != 16.0 {
+		t.Fatalf("float clamp failed: lh=%v ls=%v blur=%v", got.LineHeight, got.LetterSpacing, got.BlurRadius)
+	}
+	if got.SidebarDefaultState != "auto-hide" || got.SidebarWidth != 160 {
+		t.Fatalf("sidebar clamp failed: %q %v", got.SidebarDefaultState, got.SidebarWidth)
+	}
+	if got.ScrollbackLines != 500 || got.ScrollMultiplier != 12 || got.Bell != "visual" {
+		t.Fatalf("terminal clamp failed: sb=%d mult=%d bell=%q", got.ScrollbackLines, got.ScrollMultiplier, got.Bell)
+	}
+	if got.IsCopyOnSelect() || !got.ConfirmClose || got.WorkingDirectory != "/tmp" {
+		t.Fatalf("bool/string roundtrip failed: copy=%v confirm=%v wd=%q", got.IsCopyOnSelect(), got.ConfirmClose, got.WorkingDirectory)
+	}
+	if got.Keybindings["find"] != "Ctrl+F" || got.Env["FOO"] != "bar" || len(got.FontFallback) != 1 {
+		t.Fatalf("map/slice roundtrip failed: kb=%v env=%v fb=%v", got.Keybindings, got.Env, got.FontFallback)
+	}
+}

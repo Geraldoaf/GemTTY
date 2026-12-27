@@ -11,3 +11,6 @@
 
 # Arquivos locais de agente
 /skills/
+
+# Dependências baixadas pelo Makefile
+/third_party/flange/

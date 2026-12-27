@@ -1,0 +1,12 @@
+prefix=/home/geraldo/Documentos/Projetos/GemTty/third_party/libghostty-vt
+includedir=${prefix}/include
+libdir=${prefix}/lib
+
+Name: ghostty-vt
+URL: https://github.com/ghostty-org/ghostty
+Description: Ghostty VT library
+Version: 1.1.1-dev+44d45fd
+Cflags: -I${includedir}
+Libs: -L${libdir} -lghostty-vt
+Libs.private: 
+Requires.private: 

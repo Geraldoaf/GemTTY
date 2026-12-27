@@ -3,11 +3,11 @@ package ui
 import (
 	"fmt"
 
-	rl "github.com/gen2brain/raylib-go/raylib"
+	rl "gemtty/internal/gfx"
 )
 
 const (
-	topBarHeight     = float32(38)
+	topBarHeight     = float32(40)
 	topBarTabWidth   = float32(142)
 	topBarGroupTabW  = float32(128)
 	topBarItemGap    = float32(6)
@@ -30,11 +30,11 @@ func (bar *TopBar) Update() bool {
 }
 
 func (bar *TopBar) TerminalBounds(screenWidth, screenHeight float32) rl.Rectangle {
-	return rl.NewRectangle(0, topBarHeight, screenWidth, screenHeight-topBarHeight)
+	return rl.NewRectangle(8, topBarHeight+8, screenWidth-16, screenHeight-topBarHeight-16)
 }
 
 func (bar *TopBar) GridBounds(screenWidth, screenHeight float32) rl.Rectangle {
-	return rl.NewRectangle(0, topBarHeight, screenWidth, screenHeight-topBarHeight)
+	return rl.NewRectangle(8, topBarHeight+8, screenWidth-16, screenHeight-topBarHeight-16)
 }
 
 func (bar *TopBar) Draw(font rl.Font, state DrawState) UIAction {
@@ -132,20 +132,24 @@ func (bar *TopBar) updateHorizontalScroll(mouse rl.Vector2, maxStripRightX, cont
 }
 
 func (bar *TopBar) drawBackground(screenWidth float32, bgAlpha uint8) {
-	rl.DrawRectangle(0, 0, int32(screenWidth), int32(topBarHeight), rl.NewColor(20, 22, 28, bgAlpha))
-	rl.DrawLineEx(rl.NewVector2(0, topBarHeight), rl.NewVector2(screenWidth, topBarHeight), 1, rl.NewColor(45, 50, 65, bgAlpha))
+	bg := Theme.ChromeFrame
+	bg.A = bgAlpha
+	rl.DrawRectangle(0, 0, int32(screenWidth), int32(topBarHeight), bg)
+	rl.DrawLineEx(rl.NewVector2(0, topBarHeight), rl.NewVector2(screenWidth, topBarHeight), 1, Theme.OutlineVariant)
 }
 
 func (bar *TopBar) drawSettingsButton(font rl.Font, screenWidth float32, mouse rl.Vector2, bgAlpha uint8, action *UIAction) float32 {
-	settingsRect := rl.NewRectangle(screenWidth-84, 5, 76, 28)
+	settingsRect := rl.NewRectangle(screenWidth-104, 6, 96, 28)
 	hovered := rl.CheckCollisionPointRec(mouse, settingsRect)
 
-	btnColor := rl.NewColor(35, 40, 52, bgAlpha)
+	btnColor := Theme.SurfaceContainerHigh
 	if hovered {
-		btnColor = rl.NewColor(55, 62, 80, bgAlpha)
+		btnColor = Theme.ChromeActive
 	}
-	rl.DrawRectangleRounded(settingsRect, 0.2, 4, btnColor)
-	rl.DrawTextEx(font, "Config", rl.NewVector2(settingsRect.X+14, settingsRect.Y+6), 14, 0, rl.LightGray)
+	r := roundnessForRadius(settingsRect, 6)
+	rl.DrawRectangleRounded(settingsRect, r, 6, btnColor)
+	rl.DrawRectangleRoundedLinesEx(settingsRect, r, 6, 1, Theme.OutlineVariant)
+	rl.DrawTextEx(font, "Configurações", rl.NewVector2(settingsRect.X+10, settingsRect.Y+7), TypeLabelSm, TrackLabelSm, Theme.OnChromeFrame)
 
 	if rl.IsMouseButtonPressed(rl.MouseLeftButton) && hovered {
 		action.OpenSettings = true
@@ -277,24 +281,28 @@ func (bar *TopBar) drawTabItem(
 	hovered := rl.CheckCollisionPointRec(mouse, tabRect)
 	isActive := item.ID == activePaneID
 
-	tabColor := rl.NewColor(32, 36, 46, bgAlpha)
+	tabColor := Theme.ChromeFrame
+	tabColor.A = bgAlpha
 	if isActive {
-		tabColor = rl.NewColor(48, 56, 74, bgAlpha)
+		tabColor = Theme.ChromeActive
 	} else if hovered {
-		tabColor = rl.NewColor(40, 45, 58, bgAlpha)
+		tabColor = Theme.ChromeHover
 	}
-	rl.DrawRectangleRounded(tabRect, 0.2, 4, tabColor)
+	tabR := roundnessForRadius(tabRect, 6)
+	rl.DrawRectangleRounded(tabRect, tabR, 6, tabColor)
 
 	if groupColor != nil {
 		rl.DrawRectangle(int32(tabRect.X+6), int32(tabRect.Y), int32(tabRect.Width-12), 2, *groupColor)
 	}
 	if isActive {
-		rl.DrawRectangle(int32(tabRect.X+6), int32(tabRect.Y+tabRect.Height-2), int32(tabRect.Width-12), 2, rl.NewColor(97, 175, 239, 255))
+		rl.DrawRectangleRoundedLinesEx(tabRect, tabR, 6, 1, Theme.OutlineVariant)
 	}
 
-	textColor := rl.LightGray
+	textColor := Theme.OnChromeMuted
 	if isActive {
-		textColor = rl.RayWhite
+		textColor = Theme.OnChromeActive
+	} else if hovered {
+		textColor = Theme.OnChromeFrame
 	}
 
 	dispTitle := truncateLabel(item.Title, 11)

@@ -5,7 +5,7 @@ import (
 
 	"gemtty/internal/layout"
 
-	rl "github.com/gen2brain/raylib-go/raylib"
+	rl "gemtty/internal/gfx"
 )
 
 func TestDirectionForKey(t *testing.T) {

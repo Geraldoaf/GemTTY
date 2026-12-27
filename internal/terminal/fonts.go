@@ -1,6 +1,6 @@
 package terminal
 
-import rl "github.com/gen2brain/raylib-go/raylib"
+import rl "gemtty/internal/gfx"
 
 // FontSet agrupa as variantes tipográficas do terminal e fontes de fallback (CJK, emojis, símbolos).
 type FontSet struct {

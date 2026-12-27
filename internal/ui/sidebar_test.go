@@ -71,13 +71,13 @@ func TestSidebarBoundsRespectPinState(t *testing.T) {
 	sidebar.TargetWidth = 100
 
 	auto := sidebar.TerminalBounds(800, 600)
-	if auto.X != 100 || auto.Width != 700 {
+	if auto.X != 108 || auto.Y != 8 || auto.Width != 684 || auto.Height != 584 {
 		t.Fatalf("bounds automáticos inesperados: %+v", auto)
 	}
 
 	sidebar.State = SidebarPinned
 	pinned := sidebar.TerminalBounds(800, 600)
-	if pinned.X != 104 || pinned.Y != 8 || pinned.Width != 688 || pinned.Height != 584 {
+	if pinned.X != 108 || pinned.Y != 8 || pinned.Width != 684 || pinned.Height != 584 {
 		t.Fatalf("bounds fixos inesperados: %+v", pinned)
 	}
 }

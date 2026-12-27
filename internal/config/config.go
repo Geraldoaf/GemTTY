@@ -20,28 +20,59 @@ type ColorOverrides struct {
 type Config struct {
 	FontFamily        string                    `json:"font_family,omitempty"`
 	FontSize          int                       `json:"font_size"`
+	LineHeight        float32                   `json:"line_height,omitempty"`
+	LetterSpacing     float32                   `json:"letter_spacing,omitempty"`
+	FontFallback      []string                  `json:"font_fallback,omitempty"`
 	Shell             string                    `json:"shell"`
+	WorkingDirectory  string                    `json:"working_directory,omitempty"`
+	InheritWorkingDir *bool                     `json:"inherit_working_dir,omitempty"`
 	BackgroundOpacity float32                   `json:"background_opacity"`
+	Blur              bool                      `json:"blur,omitempty"`
+	BlurRadius        float32                   `json:"blur_radius,omitempty"`
+	WindowPaddingX    int                       `json:"window_padding_x"`
+	WindowPaddingY    int                       `json:"window_padding_y"`
+	WindowDecorations *bool                     `json:"window_decorations,omitempty"`
 	TargetFPS         int                       `json:"target_fps"`
 	SessionUI         string                    `json:"session_ui"`
+	SidebarDefaultState string                  `json:"sidebar_default_state,omitempty"`
+	SidebarWidth      float32                   `json:"sidebar_width,omitempty"`
 	PaneGap           float32                   `json:"pane_gap"`
 	PaneBorderSize    float32                   `json:"pane_border_size"`
 	CursorStyle       string                    `json:"cursor_style"`
 	CursorBlink       *bool                     `json:"cursor_blink,omitempty"`
+	ScrollbackLines   int                       `json:"scrollback_lines,omitempty"`
+	ScrollMultiplier  int                       `json:"scroll_multiplier,omitempty"`
+	CopyOnSelect      *bool                     `json:"copy_on_select,omitempty"`
+	ConfirmClose      bool                      `json:"confirm_close,omitempty"`
+	Bell              string                    `json:"bell,omitempty"`
+	DesktopNotifications *bool                  `json:"desktop_notifications,omitempty"`
+	UnsafePasteWarning *bool                    `json:"unsafe_paste_warning,omitempty"`
 	Theme             string                    `json:"theme,omitempty"`
 	Colors            *ColorOverrides           `json:"colors,omitempty"`
 	Shaders           []string                  `json:"shaders"`
 	ShaderParams      map[string]map[string]any `json:"shader_params"`
+	Keybindings       map[string]string         `json:"keybindings,omitempty"`
+	Env               map[string]string         `json:"env,omitempty"`
 }
 
 const (
-	defaultFontSize          = 18
-	defaultBackgroundOpacity = float32(0.88)
-	defaultTargetFPS         = 60
-	defaultSessionUI         = "sidebar"
-	defaultPaneGap           = float32(6)
-	defaultPaneBorderSize    = float32(2)
-	bundledShadersDir        = "shaders"
+	defaultFontSize            = 18
+	defaultLineHeight          = float32(1.0)
+	defaultLetterSpacing       = float32(0.0)
+	defaultBackgroundOpacity   = float32(0.88)
+	defaultBlurRadius          = float32(4.0)
+	defaultWindowPaddingX      = 10
+	defaultWindowPaddingY      = 6
+	defaultTargetFPS           = 60
+	defaultSessionUI           = "sidebar"
+	defaultSidebarDefaultState = "auto-hide"
+	defaultSidebarWidth        = float32(228)
+	defaultPaneGap             = float32(6)
+	defaultPaneBorderSize      = float32(2)
+	defaultScrollbackLines     = 10000
+	defaultScrollMultiplier    = 3
+	defaultBell                = "visual"
+	bundledShadersDir          = "shaders"
 )
 
 // ConfigPath retorna o caminho padrão ~/.config/gemtty/config.json.
@@ -183,6 +214,162 @@ func (c Config) IsCursorBlink() bool {
 	return *c.CursorBlink
 }
 
+func (c Config) IsCopyOnSelect() bool {
+	if c.CopyOnSelect == nil {
+		return true
+	}
+	return *c.CopyOnSelect
+}
+
+func (c Config) IsDesktopNotifications() bool {
+	if c.DesktopNotifications == nil {
+		return true
+	}
+	return *c.DesktopNotifications
+}
+
+func (c Config) IsUnsafePasteWarning() bool {
+	if c.UnsafePasteWarning == nil {
+		return true
+	}
+	return *c.UnsafePasteWarning
+}
+
+func (c Config) IsInheritWorkingDir() bool {
+	if c.InheritWorkingDir == nil {
+		return true
+	}
+	return *c.InheritWorkingDir
+}
+
+func (c Config) IsWindowDecorations() bool {
+	if c.WindowDecorations == nil {
+		return true
+	}
+	return *c.WindowDecorations
+}
+
+func ClampWindowPadding(px int) int {
+	if px < 0 {
+		return 0
+	}
+	if px > 48 {
+		return 48
+	}
+	return px
+}
+
+func ClampLineHeight(lh float32) float32 {
+	if lh <= 0 {
+		return defaultLineHeight
+	}
+	if lh < 0.8 {
+		return 0.8
+	}
+	if lh > 2.0 {
+		return 2.0
+	}
+	return lh
+}
+
+func ClampLetterSpacing(ls float32) float32 {
+	if ls < -2.0 {
+		return -2.0
+	}
+	if ls > 6.0 {
+		return 6.0
+	}
+	return ls
+}
+
+func ClampBlurRadius(r float32) float32 {
+	if r <= 0 {
+		return defaultBlurRadius
+	}
+	if r < 0.5 {
+		return 0.5
+	}
+	if r > 16.0 {
+		return 16.0
+	}
+	return r
+}
+
+func ClampSidebarWidth(w float32) float32 {
+	if w <= 0 {
+		return defaultSidebarWidth
+	}
+	if w < 160 {
+		return 160
+	}
+	if w > 360 {
+		return 360
+	}
+	return w
+}
+
+func ClampScrollbackLines(n int) int {
+	if n <= 0 {
+		return defaultScrollbackLines
+	}
+	if n < 500 {
+		return 500
+	}
+	if n > 100000 {
+		return 100000
+	}
+	return n
+}
+
+func ClampScrollMultiplier(n int) int {
+	if n <= 0 {
+		return defaultScrollMultiplier
+	}
+	if n < 1 {
+		return 1
+	}
+	if n > 12 {
+		return 12
+	}
+	return n
+}
+
+func NormalizeSidebarDefaultState(state string) string {
+	switch strings.ToLower(strings.TrimSpace(state)) {
+	case "pinned", "auto-hide", "closed":
+		return strings.ToLower(strings.TrimSpace(state))
+	default:
+		return defaultSidebarDefaultState
+	}
+}
+
+func NormalizeBell(bell string) string {
+	switch strings.ToLower(strings.TrimSpace(bell)) {
+	case "visual", "toast", "none":
+		return strings.ToLower(strings.TrimSpace(bell))
+	default:
+		return defaultBell
+	}
+}
+
+// DefaultKeybindings returns the default shortcut map for GemTty actions.
+func DefaultKeybindings() map[string]string {
+	return map[string]string{
+		"new_tab":        "Ctrl+Shift+T",
+		"close_pane":     "Ctrl+Shift+W",
+		"split_vertical": "Ctrl+Shift+D",
+		"split_horiz":    "Ctrl+Shift+E",
+		"find":           "Ctrl+Shift+F",
+		"settings":       "Ctrl+,",
+		"toggle_shaders": "Ctrl+Shift+S",
+		"toggle_sidebar": "Ctrl+Shift+B",
+		"prompt_prev":    "Ctrl+Shift+Up",
+		"prompt_next":    "Ctrl+Shift+Down",
+		"copy":           "Ctrl+Shift+C",
+		"paste":          "Ctrl+Shift+V",
+	}
+}
+
 // NormalizeSessionUI garante um modo de UI válido ("sidebar", "topbar" ou "none").
 func NormalizeSessionUI(mode string) string {
 	switch strings.ToLower(strings.TrimSpace(mode)) {
@@ -196,13 +383,23 @@ func NormalizeSessionUI(mode string) string {
 // Load lê a configuração do disco ou retorna os valores padrão caso o arquivo não exista.
 func Load() Config {
 	cfg := Config{
-		FontSize:          defaultFontSize,
-		Shell:             os.Getenv("SHELL"),
-		BackgroundOpacity: defaultBackgroundOpacity,
-		TargetFPS:         defaultTargetFPS,
-		SessionUI:         defaultSessionUI,
-		PaneGap:           defaultPaneGap,
-		PaneBorderSize:    defaultPaneBorderSize,
+		FontSize:            defaultFontSize,
+		LineHeight:          defaultLineHeight,
+		LetterSpacing:       defaultLetterSpacing,
+		Shell:               os.Getenv("SHELL"),
+		BackgroundOpacity:   defaultBackgroundOpacity,
+		BlurRadius:          defaultBlurRadius,
+		WindowPaddingX:      defaultWindowPaddingX,
+		WindowPaddingY:      defaultWindowPaddingY,
+		TargetFPS:           defaultTargetFPS,
+		SessionUI:           defaultSessionUI,
+		SidebarDefaultState: defaultSidebarDefaultState,
+		SidebarWidth:        defaultSidebarWidth,
+		PaneGap:             defaultPaneGap,
+		PaneBorderSize:      defaultPaneBorderSize,
+		ScrollbackLines:     defaultScrollbackLines,
+		ScrollMultiplier:    defaultScrollMultiplier,
+		Bell:                defaultBell,
 	}
 
 	path, err := ConfigPath()
@@ -217,24 +414,37 @@ func Load() Config {
 
 	_ = json.Unmarshal(data, &cfg)
 
-	// Apenas garante valores válidos caso o JSON tenha números inválidos (ex.: negativos)
+	normalizeConfig(&cfg)
+	return cfg
+}
+
+func normalizeConfig(cfg *Config) {
 	if cfg.FontSize <= 0 {
 		cfg.FontSize = defaultFontSize
 	}
+	cfg.LineHeight = ClampLineHeight(cfg.LineHeight)
+	cfg.LetterSpacing = ClampLetterSpacing(cfg.LetterSpacing)
 	if cfg.TargetFPS <= 0 {
 		cfg.TargetFPS = defaultTargetFPS
 	}
-
 	if cfg.BackgroundOpacity <= 0 {
 		cfg.BackgroundOpacity = defaultBackgroundOpacity
 	} else if cfg.BackgroundOpacity > 1.0 {
 		cfg.BackgroundOpacity = 1.0
 	}
+	cfg.BlurRadius = ClampBlurRadius(cfg.BlurRadius)
+	cfg.WindowPaddingX = ClampWindowPadding(cfg.WindowPaddingX)
+	cfg.WindowPaddingY = ClampWindowPadding(cfg.WindowPaddingY)
 	if cfg.Shell == "" {
 		cfg.Shell = os.Getenv("SHELL")
 	}
 	cfg.SessionUI = NormalizeSessionUI(cfg.SessionUI)
+	cfg.SidebarDefaultState = NormalizeSidebarDefaultState(cfg.SidebarDefaultState)
+	cfg.SidebarWidth = ClampSidebarWidth(cfg.SidebarWidth)
 	cfg.CursorStyle = NormalizeCursorStyle(cfg.CursorStyle)
+	cfg.ScrollbackLines = ClampScrollbackLines(cfg.ScrollbackLines)
+	cfg.ScrollMultiplier = ClampScrollMultiplier(cfg.ScrollMultiplier)
+	cfg.Bell = NormalizeBell(cfg.Bell)
 	if strings.TrimSpace(cfg.Theme) == "" {
 		cfg.Theme = "canario"
 	} else {
@@ -252,8 +462,6 @@ func Load() Config {
 		}
 		cfg.Shaders = cleaned
 	}
-
-	return cfg
 }
 
 // Save persiste a configuração atual em ~/.config/gemtty/config.json.
@@ -265,15 +473,7 @@ func Save(cfg Config) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	cfg.SessionUI = NormalizeSessionUI(cfg.SessionUI)
-	cfg.CursorStyle = NormalizeCursorStyle(cfg.CursorStyle)
-	if strings.TrimSpace(cfg.Theme) == "" {
-		cfg.Theme = "canario"
-	} else {
-		cfg.Theme = strings.ToLower(strings.TrimSpace(cfg.Theme))
-	}
-	cfg.PaneGap = ClampPaneGap(cfg.PaneGap)
-	cfg.PaneBorderSize = ClampPaneBorderSize(cfg.PaneBorderSize)
+	normalizeConfig(&cfg)
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err

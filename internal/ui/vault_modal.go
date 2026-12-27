@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	rl "github.com/gen2brain/raylib-go/raylib"
+	rl "gemtty/internal/gfx"
 )
 
 type VaultModal struct {
@@ -172,33 +172,34 @@ func (m *VaultModal) Draw(font rl.Font, exists, unlocked bool, entries []vault.E
 
 	winW := float32(rl.GetScreenWidth())
 	winH := float32(rl.GetScreenHeight())
-	rl.DrawRectangle(0, 0, int32(winW), int32(winH), rl.NewColor(10, 10, 16, 160))
+	rl.DrawRectangle(0, 0, int32(winW), int32(winH), Theme.Scrim)
 
 	modalW := float32(450)
 	modalH := float32(300)
 	x := (winW - modalW) / 2
 	y := (winH - modalH) / 2
 	panel := rl.NewRectangle(x, y, modalW, modalH)
-	DrawCard(panel, 0.08)
+	DrawCard(panel, roundnessForRadius(panel, 12))
 
+	headFont := FontOr(Typography.Heading, font)
 	pad := float32(24)
 	mouse := rl.GetMousePosition()
 
 	if !unlocked {
-		title := "Desbloquear Cofre"
+		title := "Desbloquear cofre"
 		if !exists {
-			title = "Criar Cofre de Senhas"
+			title = "Criar cofre de senhas"
 		}
-		rl.DrawTextEx(font, title, rl.NewVector2(x+pad, y+22), 19, 0, Theme.TextPrimary)
-		rl.DrawTextEx(font, "Senha mestra", rl.NewVector2(x+pad, y+68), 13, 0, Theme.TextMuted)
+		rl.DrawTextEx(headFont, title, rl.NewVector2(x+pad, y+22), TypeHeadlineMd, TrackHeadlineMd, Theme.TextPrimary)
+		rl.DrawTextEx(font, "Senha mestra", rl.NewVector2(x+pad, y+68), TypeBodyMd, 0, Theme.TextMuted)
 
 		inputBox := rl.NewRectangle(x+pad, y+90, modalW-pad*2, 38)
-		DrawInputBox(font, inputBox, m.MasterInput, "Digite a senha mestra...", !m.Busy, true)
+		DrawInputBox(font, inputBox, m.MasterInput, "Digite a senha mestra", !m.Busy, true)
 
 		if m.Busy {
-			rl.DrawTextEx(font, "Desbloqueando...", rl.NewVector2(x+pad, y+140), 13, 0, Theme.Accent)
+			rl.DrawTextEx(font, "Desbloqueando...", rl.NewVector2(x+pad, y+140), TypeBodyMd, 0, Theme.Primary)
 		} else if m.ErrorMsg != "" {
-			rl.DrawTextEx(font, m.ErrorMsg, rl.NewVector2(x+pad, y+140), 13, 0, Theme.Danger)
+			rl.DrawTextEx(font, m.ErrorMsg, rl.NewVector2(x+pad, y+140), TypeBodyMd, 0, Theme.Error)
 		}
 
 		kx := DrawKeycap(font, x+pad, y+modalH-36, "Enter", "confirmar")
@@ -207,18 +208,18 @@ func (m *VaultModal) Draw(font rl.Font, exists, unlocked bool, entries []vault.E
 	}
 
 	if m.Adding {
-		rl.DrawTextEx(font, "Novo Perfil de Senha", rl.NewVector2(x+pad, y+22), 19, 0, Theme.TextPrimary)
+		rl.DrawTextEx(headFont, "Novo perfil de senha", rl.NewVector2(x+pad, y+22), TypeHeadlineMd, TrackHeadlineMd, Theme.TextPrimary)
 
-		rl.DrawTextEx(font, "Nome (ex: sudo local)", rl.NewVector2(x+pad, y+58), 13, 0, Theme.TextMuted)
+		rl.DrawTextEx(font, "Nome (ex: sudo local)", rl.NewVector2(x+pad, y+58), TypeBodyMd, 0, Theme.TextMuted)
 		box1 := rl.NewRectangle(x+pad, y+78, modalW-pad*2, 36)
-		DrawInputBox(font, box1, m.NameInput, "Nome do perfil...", m.FocusField == 0, false)
+		DrawInputBox(font, box1, m.NameInput, "Nome do perfil", m.FocusField == 0, false)
 
-		rl.DrawTextEx(font, "Senha", rl.NewVector2(x+pad, y+126), 13, 0, Theme.TextMuted)
+		rl.DrawTextEx(font, "Senha", rl.NewVector2(x+pad, y+126), TypeBodyMd, 0, Theme.TextMuted)
 		box2 := rl.NewRectangle(x+pad, y+146, modalW-pad*2, 36)
-		DrawInputBox(font, box2, m.SecretInput, "Senha...", m.FocusField == 1, true)
+		DrawInputBox(font, box2, m.SecretInput, "Senha", m.FocusField == 1, true)
 
 		if m.ErrorMsg != "" {
-			rl.DrawTextEx(font, m.ErrorMsg, rl.NewVector2(x+pad, y+192), 13, 0, Theme.Danger)
+			rl.DrawTextEx(font, m.ErrorMsg, rl.NewVector2(x+pad, y+192), TypeBodyMd, 0, Theme.Error)
 		}
 
 		kx := DrawKeycap(font, x+pad, y+modalH-36, "Tab", "alternar")
@@ -227,7 +228,7 @@ func (m *VaultModal) Draw(font rl.Font, exists, unlocked bool, entries []vault.E
 		return act
 	}
 
-	rl.DrawTextEx(font, fmt.Sprintf("Cofre de Senhas (%d)", len(entries)), rl.NewVector2(x+pad, y+22), 19, 0, Theme.TextPrimary)
+	rl.DrawTextEx(headFont, fmt.Sprintf("Cofre de senhas (%d)", len(entries)), rl.NewVector2(x+pad, y+22), TypeHeadlineMd, TrackHeadlineMd, Theme.TextPrimary)
 
 	addBtn := rl.NewRectangle(x+modalW-pad-152, y+19, 72, 26)
 	lockBtn := rl.NewRectangle(x+modalW-pad-72, y+19, 72, 26)

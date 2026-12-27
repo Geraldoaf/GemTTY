@@ -1,6 +1,6 @@
 package ui
 
-import rl "github.com/gen2brain/raylib-go/raylib"
+import rl "gemtty/internal/gfx"
 
 type SessionItem struct {
 	ID              int
@@ -9,6 +9,8 @@ type SessionItem struct {
 	CustomGroupID   string
 	CustomGroupName string
 	IsBusy          bool
+	ProgressState   int
+	ProgressValue   int
 }
 
 type DrawState struct {
@@ -29,8 +31,12 @@ type UIAction struct {
 	StartRenameKey  string
 	ClosePaneID     int
 	OpenSettings    bool
+	OpenVault       bool
+	SetSessionUI    string
 	MovePaneID      int
 	MoveToGroupKey  string
+	DropSplitPaneID int
+	DropPos         rl.Vector2
 }
 
 type SessionUI interface {
@@ -51,19 +57,37 @@ func NewSessionUI(mode string) SessionUI {
 	}
 }
 
-// HiddenUI representa o modo sem barra visível (controle 100% por atalhos).
+// HiddenUI representa o modo sem barra visível (controle 100% por atalhos),
+// com uma pill flutuante discreta de 4px de inset para abrir configurações.
 type HiddenUI struct{}
 
 func (hiddenUI *HiddenUI) Update() bool { return false }
 
 func (hiddenUI *HiddenUI) TerminalBounds(screenWidth, screenHeight float32) rl.Rectangle {
-	return rl.NewRectangle(0, 0, screenWidth, screenHeight)
+	return rl.NewRectangle(8, 8, screenWidth-16, screenHeight-16)
 }
 
 func (hiddenUI *HiddenUI) GridBounds(screenWidth, screenHeight float32) rl.Rectangle {
-	return rl.NewRectangle(0, 0, screenWidth, screenHeight)
+	return rl.NewRectangle(8, 8, screenWidth-16, screenHeight-16)
 }
 
-func (hiddenUI *HiddenUI) Draw(_ rl.Font, state DrawState) UIAction {
-	return UIAction{}
+func (hiddenUI *HiddenUI) Draw(font rl.Font, state DrawState) UIAction {
+	var action UIAction
+	sw := float32(rl.GetScreenWidth())
+	pill := rl.NewRectangle(sw-96, 4, 92, 24)
+	mouse := rl.GetMousePosition()
+	hovered := rl.CheckCollisionPointRec(mouse, pill)
+	bg := Theme.QuickBar
+	if hovered {
+		bg = Theme.ChromeActive
+	}
+	rl.DrawRectangleRounded(pill, 1.0, 12, bg)
+	rl.DrawRectangleRoundedLinesEx(pill, 1.0, 12, 1, Theme.OutlineVariant)
+	labelFont := FontOr(Typography.Label, font)
+	sz := rl.MeasureTextEx(labelFont, "Sessões", TypeLabelSm, TrackLabelSm)
+	rl.DrawTextEx(labelFont, "Sessões", rl.NewVector2(pill.X+(pill.Width-sz.X)/2, pill.Y+(pill.Height-sz.Y)/2), TypeLabelSm, TrackLabelSm, Theme.OnQuickBar)
+	if hovered && rl.IsMouseButtonPressed(rl.MouseLeftButton) {
+		action.OpenSettings = true
+	}
+	return action
 }

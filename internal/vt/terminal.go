@@ -1,12 +1,96 @@
 package vt
 
+/*
+#cgo CFLAGS: -I${SRCDIR}/../../third_party/libghostty-vt/include
+#cgo LDFLAGS: -L${SRCDIR}/../../third_party/libghostty-vt/lib -lghostty-vt -Wl,-rpath,${SRCDIR}/../../third_party/libghostty-vt/lib
+#include "ghostty_bridge.h"
+*/
+import "C"
+
 import (
-	"encoding/base64"
-	"fmt"
 	"net/url"
-	"strconv"
+	"runtime"
+	"runtime/cgo"
 	"strings"
 	"sync"
+	"unsafe"
+)
+
+// Key represents a physical key code for libghostty-vt's KeyEncoder.
+type Key uint32
+
+const (
+	KeyUnidentified Key = C.GHOSTTY_KEY_UNIDENTIFIED
+	KeyBackslash    Key = C.GHOSTTY_KEY_BACKSLASH
+	KeyBracketLeft  Key = C.GHOSTTY_KEY_BRACKET_LEFT
+	KeyBracketRight Key = C.GHOSTTY_KEY_BRACKET_RIGHT
+	KeyA            Key = C.GHOSTTY_KEY_A
+	KeyBackspace    Key = C.GHOSTTY_KEY_BACKSPACE
+	KeyEnter        Key = C.GHOSTTY_KEY_ENTER
+	KeySpace        Key = C.GHOSTTY_KEY_SPACE
+	KeyTab          Key = C.GHOSTTY_KEY_TAB
+	KeyDelete       Key = C.GHOSTTY_KEY_DELETE
+	KeyEnd          Key = C.GHOSTTY_KEY_END
+	KeyHome         Key = C.GHOSTTY_KEY_HOME
+	KeyInsert       Key = C.GHOSTTY_KEY_INSERT
+	KeyPageDown     Key = C.GHOSTTY_KEY_PAGE_DOWN
+	KeyPageUp       Key = C.GHOSTTY_KEY_PAGE_UP
+	KeyArrowDown    Key = C.GHOSTTY_KEY_ARROW_DOWN
+	KeyArrowLeft    Key = C.GHOSTTY_KEY_ARROW_LEFT
+	KeyArrowRight   Key = C.GHOSTTY_KEY_ARROW_RIGHT
+	KeyArrowUp      Key = C.GHOSTTY_KEY_ARROW_UP
+	KeyEscape       Key = C.GHOSTTY_KEY_ESCAPE
+	KeyF1           Key = C.GHOSTTY_KEY_F1
+	KeyF2           Key = C.GHOSTTY_KEY_F2
+	KeyF3           Key = C.GHOSTTY_KEY_F3
+	KeyF4           Key = C.GHOSTTY_KEY_F4
+	KeyF5           Key = C.GHOSTTY_KEY_F5
+	KeyF6           Key = C.GHOSTTY_KEY_F6
+	KeyF7           Key = C.GHOSTTY_KEY_F7
+	KeyF8           Key = C.GHOSTTY_KEY_F8
+	KeyF9           Key = C.GHOSTTY_KEY_F9
+	KeyF10          Key = C.GHOSTTY_KEY_F10
+	KeyF11          Key = C.GHOSTTY_KEY_F11
+	KeyF12          Key = C.GHOSTTY_KEY_F12
+)
+
+// KeyMod represents modifier flags for KeyEncoder.
+type KeyMod uint32
+
+const (
+	ModNone  KeyMod = 0
+	ModShift KeyMod = C.GHOSTTY_MODS_SHIFT
+	ModCtrl  KeyMod = C.GHOSTTY_MODS_CTRL
+	ModAlt   KeyMod = C.GHOSTTY_MODS_ALT
+	ModSuper KeyMod = C.GHOSTTY_MODS_SUPER
+)
+
+// KeyAction represents press/repeat/release for KeyEncoder.
+type KeyAction uint32
+
+const (
+	KeyRelease KeyAction = C.GHOSTTY_KEY_ACTION_RELEASE
+	KeyPress   KeyAction = C.GHOSTTY_KEY_ACTION_PRESS
+	KeyRepeat  KeyAction = C.GHOSTTY_KEY_ACTION_REPEAT
+)
+
+// MouseAction represents press/release/motion for MouseEncoder.
+type MouseAction uint32
+
+const (
+	MousePress   MouseAction = C.GHOSTTY_MOUSE_ACTION_PRESS
+	MouseRelease MouseAction = C.GHOSTTY_MOUSE_ACTION_RELEASE
+	MouseMotion  MouseAction = C.GHOSTTY_MOUSE_ACTION_MOTION
+)
+
+// MouseButton represents a mouse button for MouseEncoder.
+type MouseButton int32
+
+const (
+	MouseButtonNone   MouseButton = -1
+	MouseButtonLeft   MouseButton = C.GHOSTTY_MOUSE_BUTTON_LEFT
+	MouseButtonRight  MouseButton = C.GHOSTTY_MOUSE_BUTTON_RIGHT
+	MouseButtonMiddle MouseButton = C.GHOSTTY_MOUSE_BUTTON_MIDDLE
 )
 
 // ModeFlag represents active terminal mode flags.
@@ -23,116 +107,6 @@ const (
 	ModeSyncOutput
 )
 
-type charset uint8
-
-const (
-	charsetASCII charset = iota
-	charsetDECSpecial
-)
-
-type penState struct {
-	FG     Color
-	BG     Color
-	Attr   Attr
-	LinkID uint32
-}
-
-func defaultPen() penState {
-	return penState{
-		FG: ColorDefaultFG,
-		BG: ColorDefaultBG,
-	}
-}
-
-type savedCursor struct {
-	x           int
-	y           int
-	pendingWrap bool
-	pen         penState
-	originMode  bool
-	autoWrap    bool
-	g0          charset
-	g1          charset
-	gl          int
-}
-
-type screen struct {
-	cells        []Cell
-	cols         int
-	rows         int
-	curX         int
-	curY         int
-	pendingWrap  bool
-	scrollTop    int
-	scrollBottom int
-	saved        savedCursor
-}
-
-func newScreen(cols, rows int) screen {
-	s := screen{
-		cols:         cols,
-		rows:         rows,
-		scrollTop:    0,
-		scrollBottom: rows - 1,
-		saved: savedCursor{
-			pen:      defaultPen(),
-			autoWrap: true,
-		},
-	}
-	s.cells = make([]Cell, cols*rows)
-	s.clearAll(ColorDefaultFG, ColorDefaultBG)
-	return s
-}
-
-func (s *screen) clearAll(fg, bg Color) {
-	blank := blankCell(fg, bg)
-	for i := range s.cells {
-		s.cells[i] = blank
-	}
-}
-
-func (s *screen) clearRange(startIdx, endIdx int, fg, bg Color) {
-	if startIdx < 0 {
-		startIdx = 0
-	}
-	if endIdx > len(s.cells) {
-		endIdx = len(s.cells)
-	}
-	blank := blankCell(fg, bg)
-	for i := startIdx; i < endIdx; i++ {
-		s.cells[i] = blank
-	}
-}
-
-func (s *screen) resize(newCols, newRows int) {
-	newCells := make([]Cell, newCols*newRows)
-	blank := blankCell(ColorDefaultFG, ColorDefaultBG)
-	for i := range newCells {
-		newCells[i] = blank
-	}
-
-	copyRows := minInt(s.rows, newRows)
-	copyCols := minInt(s.cols, newCols)
-	for y := 0; y < copyRows; y++ {
-		copy(newCells[y*newCols:y*newCols+copyCols], s.cells[y*s.cols:y*s.cols+copyCols])
-		// Avoid leaving an orphaned wide-glyph left half at the right boundary.
-		if copyCols > 0 && newCells[y*newCols+copyCols-1].Attr&AttrWide != 0 {
-			newCells[y*newCols+copyCols-1] = blank
-		}
-	}
-
-	s.cells = newCells
-	s.cols = newCols
-	s.rows = newRows
-	s.curX = clampInt(s.curX, 0, newCols-1)
-	s.curY = clampInt(s.curY, 0, newRows-1)
-	s.pendingWrap = false
-	s.scrollTop = 0
-	s.scrollBottom = newRows - 1
-	s.saved.x = clampInt(s.saved.x, 0, newCols-1)
-	s.saved.y = clampInt(s.saved.y, 0, newRows-1)
-}
-
 type eventKind uint8
 
 const (
@@ -142,16 +116,21 @@ const (
 	eventOSC
 	eventReset
 	eventBell
+	eventClearScrollback
+	eventProgress
+	eventNotification
 )
 
 type terminalEvent struct {
-	kind eventKind
-	code int
-	str  string
-	data []byte
+	kind  eventKind
+	code  int
+	code2 int
+	str   string
+	str2  string
+	data  []byte
 }
 
-// Terminal is a thread-safe VT500-compatible terminal emulator.
+// Terminal is a thread-safe VT500-compatible terminal emulator backed by libghostty-vt.
 type Terminal struct {
 	mu sync.Mutex
 
@@ -174,83 +153,491 @@ type Terminal struct {
 	// OnBell is an optional callback invoked when BEL (0x07) is received.
 	OnBell func()
 
-	cols int
-	rows int
+	// OnClearScrollback is an optional callback invoked when CSI 3 J (ED 3)
+	// requests clearing the scrollback buffer.
+	OnClearScrollback func()
 
-	primary screen
-	alt     screen
-	active  *screen
+	// OnProgress is an optional callback invoked on OSC 9;4 progress reports.
+	// state matches GhosttyTerminalProgressState (0=remove, 1=set, 2=error, 3=indeterminate, 4=pause).
+	OnProgress func(state int, progress int)
 
-	pen           penState
-	mode          ModeFlag
-	cursorVisible bool
-	autoWrap      bool
-	originMode    bool
-	insertMode    bool
+	// OnNotification is an optional callback invoked on OSC 9 / OSC 777 desktop notifications.
+	OnNotification func(title, body string)
 
-	g0       charset
-	g1       charset
-	gl       int // 0 = G0, 1 = G1
-	tabStops []bool
+	gt       C.GhosttyTerminal
+	rs       C.GhosttyRenderState
+	rowIter  C.GhosttyRenderStateRowIterator
+	rowCells C.GhosttyRenderStateRowCells
+	keyEnc   C.GhosttyKeyEncoder
+	keyEv    C.GhosttyKeyEvent
+	mouseEnc C.GhosttyMouseEncoder
+	mouseEv  C.GhosttyMouseEvent
+	handle   cgo.Handle
+	closed   bool
+
+	cols          int
+	rows          int
+	passwordInput bool
 
 	title string
 	cwd   string
 
-	parser parser
+	renderDirty bool
+	cCells      []C.GemttyCell
+	cells       []Cell
 
-	links      map[uint32]string
-	linkByURI  map[string]uint32
-	nextLinkID uint32
-
+	scanner       escapeScanner
 	pendingEvents []terminalEvent
+
+	// OSC 8 hyperlink registry
+	activeLinkID uint32
+	links        []string
+	linkByURI    map[string]uint32
 }
 
 // New creates a new Terminal with the given dimensions in columns and rows.
 func New(cols, rows int) *Terminal {
 	if cols < 1 {
-		cols = 1
+		cols = 80
 	}
 	if rows < 1 {
-		rows = 1
+		rows = 24
 	}
+
 	t := &Terminal{
-		cols:   cols,
-		rows:   rows,
-		parser: newParser(),
+		cols:        cols,
+		rows:        rows,
+		renderDirty: true,
+		links:       []string{""},
+		linkByURI:   make(map[string]uint32),
 	}
-	t.resetState(true)
+
+	if res := C.ghostty_terminal_new(nil, &t.gt, C.uint16_t(cols), C.uint16_t(rows)); res != C.GHOSTTY_SUCCESS {
+		panic("vt: ghostty_terminal_new failed")
+	}
+	if res := C.ghostty_render_state_new(nil, &t.rs); res != C.GHOSTTY_SUCCESS {
+		C.ghostty_terminal_free(t.gt)
+		panic("vt: ghostty_render_state_new failed")
+	}
+	if res := C.ghostty_render_state_row_iterator_new(nil, &t.rowIter); res != C.GHOSTTY_SUCCESS {
+		C.ghostty_render_state_free(t.rs)
+		C.ghostty_terminal_free(t.gt)
+		panic("vt: ghostty_render_state_row_iterator_new failed")
+	}
+	if res := C.ghostty_render_state_row_cells_new(nil, &t.rowCells); res != C.GHOSTTY_SUCCESS {
+		C.ghostty_render_state_row_iterator_free(t.rowIter)
+		C.ghostty_render_state_free(t.rs)
+		C.ghostty_terminal_free(t.gt)
+		panic("vt: ghostty_render_state_row_cells_new failed")
+	}
+	_ = C.ghostty_key_encoder_new(nil, &t.keyEnc)
+	_ = C.ghostty_key_event_new(nil, &t.keyEv)
+	_ = C.ghostty_mouse_encoder_new(nil, &t.mouseEnc)
+	_ = C.ghostty_mouse_event_new(nil, &t.mouseEv)
+
+	t.handle = cgo.NewHandle(t)
+	C.gemtty_set_callbacks(t.gt, C.uintptr_t(t.handle))
+	t.ensureBuffersLocked(cols, rows)
+
+	runtime.SetFinalizer(t, (*Terminal).Close)
 	return t
 }
 
-func (t *Terminal) resetState(clearTitleAndCWD bool) {
-	t.primary = newScreen(t.cols, t.rows)
-	t.alt = newScreen(t.cols, t.rows)
-	t.active = &t.primary
-	t.pen = defaultPen()
-	t.mode = 0
-	t.cursorVisible = true
-	t.autoWrap = true
-	t.originMode = false
-	t.insertMode = false
-	t.g0 = charsetASCII
-	t.g1 = charsetASCII
-	t.gl = 0
-	t.resetTabStops()
-	t.parser.reset()
-	t.links = make(map[uint32]string)
-	t.linkByURI = make(map[string]uint32)
-	t.nextLinkID = 1
-	if clearTitleAndCWD {
-		t.title = ""
-		t.cwd = ""
+// Close frees the underlying libghostty-vt resources. It is safe to call multiple times.
+func (t *Terminal) Close() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed {
+		return
+	}
+	t.closed = true
+	runtime.SetFinalizer(t, nil)
+
+	if t.mouseEv != nil {
+		C.ghostty_mouse_event_free(t.mouseEv)
+		t.mouseEv = nil
+	}
+	if t.mouseEnc != nil {
+		C.ghostty_mouse_encoder_free(t.mouseEnc)
+		t.mouseEnc = nil
+	}
+	if t.keyEv != nil {
+		C.ghostty_key_event_free(t.keyEv)
+		t.keyEv = nil
+	}
+	if t.keyEnc != nil {
+		C.ghostty_key_encoder_free(t.keyEnc)
+		t.keyEnc = nil
+	}
+	if t.rowCells != nil {
+		C.ghostty_render_state_row_cells_free(t.rowCells)
+		t.rowCells = nil
+	}
+	if t.rowIter != nil {
+		C.ghostty_render_state_row_iterator_free(t.rowIter)
+		t.rowIter = nil
+	}
+	if t.rs != nil {
+		C.ghostty_render_state_free(t.rs)
+		t.rs = nil
+	}
+	if t.gt != nil {
+		C.ghostty_terminal_free(t.gt)
+		t.gt = nil
+	}
+	if t.handle != 0 {
+		t.handle.Delete()
+		t.handle = 0
 	}
 }
 
-func (t *Terminal) resetTabStops() {
-	t.tabStops = make([]bool, t.cols)
-	for i := 8; i < t.cols; i += 8 {
-		t.tabStops[i] = true
+// Lock acquires the terminal's mutex. Callers must hold the lock when reading
+// screen state via Size, Cell, Cursor, CursorVisible, Title, CWD, or Mode.
+func (t *Terminal) Lock() { t.mu.Lock() }
+
+// Unlock releases the terminal's mutex.
+func (t *Terminal) Unlock() { t.mu.Unlock() }
+
+// Size returns the current terminal width (cols) and height (rows). Caller must hold Lock().
+func (t *Terminal) Size() (cols, rows int) {
+	return t.cols, t.rows
+}
+
+// Cursor returns the current 0-based cursor position (x, y). Caller must hold Lock().
+func (t *Terminal) Cursor() (x, y int) {
+	if t.closed || t.gt == nil {
+		return 0, 0
 	}
+	var cx, cy C.uint16_t
+	var vis C.bool
+	C.gemtty_get_cursor(t.gt, &cx, &cy, &vis)
+	return int(cx), int(cy)
+}
+
+// CursorVisible reports whether the cursor is currently visible (DECTCEM). Caller must hold Lock().
+func (t *Terminal) CursorVisible() bool {
+	if t.closed || t.gt == nil {
+		return false
+	}
+	var cx, cy C.uint16_t
+	var vis C.bool
+	C.gemtty_get_cursor(t.gt, &cx, &cy, &vis)
+	return bool(vis)
+}
+
+// Title returns the window title set by OSC 0 or OSC 2. Caller must hold Lock().
+func (t *Terminal) Title() string {
+	return t.title
+}
+
+// CWD returns the current working directory set by OSC 7. Caller must hold Lock().
+func (t *Terminal) CWD() string {
+	return t.cwd
+}
+
+// Mode returns the active terminal mode flags. Caller must hold Lock().
+func (t *Terminal) Mode() ModeFlag {
+	if t.closed || t.gt == nil {
+		return 0
+	}
+	return ModeFlag(C.gemtty_get_mode_flags(t.gt))
+}
+
+// ScrollbackRows returns the number of scrollback rows stored natively by libghostty-vt.
+// Caller must hold Lock().
+func (t *Terminal) ScrollbackRows() int {
+	if t.closed || t.gt == nil {
+		return 0
+	}
+	return int(C.gemtty_get_scrollback_rows(t.gt))
+}
+
+// TotalRows returns the total number of rows (scrollback + viewport) in libghostty-vt.
+// Caller must hold Lock().
+func (t *Terminal) TotalRows() int {
+	if t.closed || t.gt == nil {
+		return 0
+	}
+	return int(C.gemtty_get_total_rows(t.gt))
+}
+
+// ScrollOffset returns the number of lines currently scrolled up from the bottom
+// (0 means pinned to the live bottom). Caller must hold Lock().
+func (t *Terminal) ScrollOffset() int {
+	if t.closed || t.gt == nil {
+		return 0
+	}
+	return int(C.gemtty_get_scroll_offset(t.gt))
+}
+
+// ScrollViewport scrolls libghostty-vt's native viewport by delta rows
+// (negative = up into scrollback, positive = down toward bottom).
+// Caller must hold Lock().
+func (t *Terminal) ScrollViewport(delta int) {
+	if t.closed || t.gt == nil || delta == 0 {
+		return
+	}
+	C.gemtty_scroll_viewport_delta(t.gt, C.intptr_t(delta))
+	t.renderDirty = true
+}
+
+// ScrollToBottom pins the viewport to the live bottom. Caller must hold Lock().
+func (t *Terminal) ScrollToBottom() {
+	if t.closed || t.gt == nil {
+		return
+	}
+	C.gemtty_scroll_viewport_bottom(t.gt)
+	t.renderDirty = true
+}
+
+// ScrollToTop scrolls the viewport to the top of scrollback. Caller must hold Lock().
+func (t *Terminal) ScrollToTop() {
+	if t.closed || t.gt == nil {
+		return
+	}
+	C.gemtty_scroll_viewport_top(t.gt)
+	t.renderDirty = true
+}
+
+// ScrollPrompt scrolls the viewport by delta semantic prompts (OSC 133).
+// Negative delta jumps up to previous prompts; positive jumps down.
+// Caller must hold Lock().
+func (t *Terminal) ScrollPrompt(delta int) {
+	if t.closed || t.gt == nil || delta == 0 {
+		return
+	}
+	C.gemtty_scroll_viewport_prompt(t.gt, C.intptr_t(delta))
+	t.renderDirty = true
+}
+
+// SetScrollbackMaxLines configures libghostty-vt's native scrollback line limit.
+// Thread-safe.
+func (t *Terminal) SetScrollbackMaxLines(lines int) {
+	if lines < 0 {
+		lines = 0
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed || t.gt == nil {
+		return
+	}
+	C.gemtty_set_scrollback_max_lines(t.gt, C.size_t(lines))
+}
+
+// PasswordInput reports whether libghostty-vt detects password input mode
+// (e.g. echoed input disabled). Caller must hold Lock().
+func (t *Terminal) PasswordInput() bool {
+	if t.closed || t.gt == nil {
+		return false
+	}
+	if t.renderDirty {
+		t.syncRenderStateLocked()
+	}
+	return t.passwordInput
+}
+
+// MouseShape returns the active W3C/Ghostty mouse pointer shape (GhosttyMouseShape).
+// Caller must hold Lock().
+func (t *Terminal) MouseShape() int {
+	if t.closed || t.gt == nil {
+		return 0
+	}
+	return int(C.gemtty_get_mouse_shape(t.gt))
+}
+
+// FormatPlain returns the terminal's active screen formatted as plain text
+// via libghostty-vt's native formatter. Thread-safe.
+func (t *Terminal) FormatPlain() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed || t.gt == nil {
+		return ""
+	}
+	var ptr *C.uint8_t
+	var length C.size_t
+	if C.gemtty_format_plain(t.gt, &ptr, &length) != 0 || ptr == nil {
+		return ""
+	}
+	defer C.gemtty_free_buf(unsafe.Pointer(ptr))
+	if length == 0 {
+		return ""
+	}
+	return C.GoStringN((*C.char)(unsafe.Pointer(ptr)), C.int(length))
+}
+
+// Search runs libghostty-vt's native search for query and returns the total match count.
+// Thread-safe.
+func (t *Terminal) Search(query string) int {
+	if query == "" {
+		return 0
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed || t.gt == nil {
+		return 0
+	}
+	b := []byte(query)
+	return int(C.gemtty_search_count(t.gt, (*C.char)(unsafe.Pointer(&b[0])), C.size_t(len(b))))
+}
+
+// EncodeMouse encodes a mouse event using libghostty-vt's MouseEncoder synced
+// from this terminal's active mouse tracking/format modes. Thread-safe.
+func (t *Terminal) EncodeMouse(
+	action MouseAction,
+	button MouseButton,
+	mods KeyMod,
+	xPx, yPx float32,
+	screenW, screenH, cellW, cellH uint32,
+	anyButtonPressed bool,
+) []byte {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed || t.gt == nil || t.mouseEnc == nil || t.mouseEv == nil {
+		return nil
+	}
+	var out [64]C.uint8_t
+	n := C.gemtty_encode_mouse(
+		t.mouseEnc,
+		t.mouseEv,
+		t.gt,
+		C.uint32_t(action),
+		C.int32_t(button),
+		C.uint32_t(mods),
+		C.float(xPx),
+		C.float(yPx),
+		C.uint32_t(screenW),
+		C.uint32_t(screenH),
+		C.uint32_t(cellW),
+		C.uint32_t(cellH),
+		C.bool(anyButtonPressed),
+		&out[0],
+		C.size_t(len(out)),
+	)
+	if n == 0 {
+		return nil
+	}
+	return C.GoBytes(unsafe.Pointer(&out[0]), C.int(n))
+}
+
+// PasteIsSafe reports whether data is safe to paste without confirmation
+// (no embedded newlines or bracketed-paste end escapes).
+func PasteIsSafe(data string) bool {
+	if len(data) == 0 {
+		return true
+	}
+	b := []byte(data)
+	return bool(C.gemtty_paste_is_safe((*C.char)(unsafe.Pointer(&b[0])), C.size_t(len(b))))
+}
+
+// EncodePaste encodes text for pasting into a PTY using libghostty-vt,
+// wrapping in bracketed paste escapes when bracketed is true.
+func EncodePaste(data string, bracketed bool) []byte {
+	if len(data) == 0 {
+		return nil
+	}
+	b := []byte(data)
+	outCap := len(b) + 32
+	out := make([]byte, outCap)
+	n := C.gemtty_paste_encode(
+		(*C.char)(unsafe.Pointer(&b[0])),
+		C.size_t(len(b)),
+		C.bool(bracketed),
+		(*C.uint8_t)(unsafe.Pointer(&out[0])),
+		C.size_t(len(out)),
+	)
+	if n == 0 {
+		return nil
+	}
+	return out[:n]
+}
+
+// EncodeFocus encodes a focus gained (CSI I) or lost (CSI O) sequence.
+func EncodeFocus(focused bool) []byte {
+	var out [16]C.uint8_t
+	n := C.gemtty_focus_encode(C.bool(focused), &out[0], C.size_t(len(out)))
+	if n == 0 {
+		return nil
+	}
+	return C.GoBytes(unsafe.Pointer(&out[0]), C.int(n))
+}
+
+// EncodeColorScheme encodes a dark/light color scheme report (CSI ? 997 ; 1/2 n).
+func EncodeColorScheme(dark bool) []byte {
+	var out [32]C.uint8_t
+	n := C.gemtty_color_scheme_encode(C.bool(dark), &out[0], C.size_t(len(out)))
+	if n == 0 {
+		return nil
+	}
+	return C.GoBytes(unsafe.Pointer(&out[0]), C.int(n))
+}
+
+// ScrollbackRow returns the cells of absolute row absRow in [0, TotalRows()),
+// where 0 is the oldest scrollback row and TotalRows()-1 is the bottom active row.
+// Caller must hold Lock().
+func (t *Terminal) ScrollbackRow(absRow int) []Cell {
+	if t.closed || t.gt == nil || absRow < 0 || t.cols <= 0 {
+		return nil
+	}
+	total := t.TotalRows()
+	if absRow >= total {
+		return nil
+	}
+	cBuf := make([]C.GemttyCell, t.cols)
+	if C.gemtty_read_screen_row(t.gt, C.uint32_t(absRow), C.uint16_t(t.cols), &cBuf[0]) != 0 {
+		return nil
+	}
+	out := make([]Cell, t.cols)
+	for i := 0; i < t.cols; i++ {
+		cc := cBuf[i]
+		var linkID uint32
+		if cc.has_hyperlink != 0 && len(t.links) > 1 {
+			linkID = uint32(len(t.links) - 1)
+		}
+		out[i] = Cell{
+			Char:   rune(cc.codepoint),
+			FG:     Color(cc.fg),
+			BG:     Color(cc.bg),
+			Attr:   Attr(cc.attr),
+			LinkID: linkID,
+		}
+	}
+	return out
+}
+
+// EncodeKey encodes a key event using libghostty-vt's KeyEncoder synced from
+// this terminal's active modes (including Kitty Keyboard Protocol flags,
+// DECCKM application cursor mode, etc.). Thread-safe.
+func (t *Terminal) EncodeKey(key Key, mods KeyMod, action KeyAction, unshifted rune, utf8Text string) []byte {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed || t.gt == nil || t.keyEnc == nil || t.keyEv == nil {
+		return nil
+	}
+	var out [128]C.uint8_t
+	var utf8Ptr *C.char
+	var utf8Len C.size_t
+	if len(utf8Text) > 0 {
+		b := []byte(utf8Text)
+		utf8Ptr = (*C.char)(unsafe.Pointer(&b[0]))
+		utf8Len = C.size_t(len(b))
+	}
+	n := C.gemtty_encode_key(
+		t.keyEnc,
+		t.keyEv,
+		t.gt,
+		C.uint32_t(key),
+		C.uint32_t(mods),
+		C.uint32_t(action),
+		C.uint32_t(unshifted),
+		utf8Ptr,
+		utf8Len,
+		&out[0],
+		C.size_t(len(out)),
+	)
+	if n == 0 {
+		return nil
+	}
+	return C.GoBytes(unsafe.Pointer(&out[0]), C.int(n))
 }
 
 // HyperlinkURI returns the URI associated with an OSC 8 LinkID.
@@ -260,33 +647,128 @@ func (t *Terminal) HyperlinkURI(id uint32) string {
 	return t.HyperlinkURILocked(id)
 }
 
-// HyperlinkURILocked returns the URI associated with an OSC 8 LinkID.
-// Caller must hold t.mu.
+// HyperlinkURILocked returns the URI associated with an OSC 8 LinkID. Caller must hold t.mu.
 func (t *Terminal) HyperlinkURILocked(id uint32) string {
-	if id == 0 || t.links == nil {
+	if int(id) <= 0 || int(id) >= len(t.links) {
 		return ""
 	}
 	return t.links[id]
 }
 
-// Lock acquires the terminal's mutex. Callers must hold the lock when reading
-// screen state via Size, Cell, Cursor, CursorVisible, Title, CWD, or Mode.
-func (t *Terminal) Lock() {
-	t.mu.Lock()
+func (t *Terminal) internLinkLocked(uri string) uint32 {
+	if id, ok := t.linkByURI[uri]; ok {
+		return id
+	}
+	id := uint32(len(t.links))
+	t.links = append(t.links, uri)
+	t.linkByURI[uri] = id
+	return id
 }
 
-// Unlock releases the terminal's mutex.
-func (t *Terminal) Unlock() {
-	t.mu.Unlock()
+func (t *Terminal) ensureBuffersLocked(cols, rows int) {
+	n := cols * rows
+	if len(t.cCells) < n {
+		t.cCells = make([]C.GemttyCell, n)
+	}
+	if len(t.cells) < n {
+		t.cells = make([]Cell, n)
+	}
+}
+
+func (t *Terminal) syncRenderStateLocked() {
+	if t.closed || t.gt == nil || t.rs == nil {
+		return
+	}
+	t.ensureBuffersLocked(t.cols, t.rows)
+	var outCols, outRows C.uint16_t
+	var pwInput C.bool
+	var ptr *C.GemttyCell
+	if len(t.cCells) > 0 {
+		ptr = &t.cCells[0]
+	}
+	rc := C.gemtty_sync_render_state(
+		t.rs,
+		t.gt,
+		t.rowIter,
+		t.rowCells,
+		ptr,
+		C.uint32_t(len(t.cCells)),
+		&outCols,
+		&outRows,
+		&pwInput,
+	)
+	if rc != 0 {
+		return
+	}
+	t.passwordInput = bool(pwInput)
+	cols, rows := int(outCols), int(outRows)
+	if cols > 0 && rows > 0 {
+		t.cols = cols
+		t.rows = rows
+		total := cols * rows
+		if total <= len(t.cCells) && total <= len(t.cells) {
+			for i := 0; i < total; i++ {
+				cc := t.cCells[i]
+				var linkID uint32
+				if cc.has_hyperlink != 0 && len(t.links) > 1 {
+					linkID = uint32(len(t.links) - 1)
+				}
+				var grapheme string
+				if cc.grapheme_bytes > 0 {
+					grapheme = C.GoStringN((*C.char)(unsafe.Pointer(&cc.grapheme_utf8[0])), C.int(cc.grapheme_bytes))
+				}
+				t.cells[i] = Cell{
+					Char:              rune(cc.codepoint),
+					Grapheme:          grapheme,
+					FG:                Color(cc.fg),
+					BG:                Color(cc.bg),
+					Attr:              Attr(cc.attr),
+					UnderlineStyle:    uint8(cc.underline_style),
+					UnderlineColor:    Color(cc.underline_color),
+					HasUnderlineColor: cc.has_underline_color != 0,
+					LinkID:            linkID,
+				}
+			}
+		}
+	}
+	t.renderDirty = false
+}
+
+// Cell returns the cell at column x, row y (0-based). Out-of-bounds
+// coordinates return a default blank cell. Caller must hold Lock().
+func (t *Terminal) Cell(x, y int) Cell {
+	if t.closed || t.gt == nil {
+		return Cell{FG: ColorDefaultFG, BG: ColorDefaultBG}
+	}
+	if t.renderDirty {
+		t.syncRenderStateLocked()
+	}
+	if x < 0 || x >= t.cols || y < 0 || y >= t.rows {
+		return Cell{FG: ColorDefaultFG, BG: ColorDefaultBG}
+	}
+	idx := y*t.cols + x
+	if idx < 0 || idx >= len(t.cells) {
+		return Cell{FG: ColorDefaultFG, BG: ColorDefaultBG}
+	}
+	return t.cells[idx]
 }
 
 // Write parses and applies VT/ANSI byte stream p to the terminal.
 // Write is thread-safe and invokes optional callbacks outside the lock.
 func (t *Terminal) Write(p []byte) (int, error) {
-	t.mu.Lock()
-	t.pendingEvents = t.pendingEvents[:0]
+	if len(p) == 0 {
+		return 0, nil
+	}
 
-	t.parser.feed(p, t)
+	t.mu.Lock()
+	if t.closed || t.gt == nil {
+		t.mu.Unlock()
+		return len(p), nil
+	}
+
+	t.scanner.feed(t, p)
+	C.ghostty_terminal_vt_write(t.gt, (*C.uint8_t)(unsafe.Pointer(&p[0])), C.size_t(len(p)))
+	t.renderDirty = true
 
 	var events []terminalEvent
 	if len(t.pendingEvents) > 0 {
@@ -299,6 +781,9 @@ func (t *Terminal) Write(p []byte) (int, error) {
 	onOSC := t.OnOSC
 	onReset := t.OnReset
 	onBell := t.OnBell
+	onClearScrollback := t.OnClearScrollback
+	onProgress := t.OnProgress
+	onNotification := t.OnNotification
 	t.mu.Unlock()
 
 	for _, ev := range events {
@@ -327,6 +812,18 @@ func (t *Terminal) Write(p []byte) (int, error) {
 			if onBell != nil {
 				onBell()
 			}
+		case eventClearScrollback:
+			if onClearScrollback != nil {
+				onClearScrollback()
+			}
+		case eventProgress:
+			if onProgress != nil {
+				onProgress(ev.code, ev.code2)
+			}
+		case eventNotification:
+			if onNotification != nil {
+				onNotification(ev.str, ev.str2)
+			}
 		}
 	}
 
@@ -342,1151 +839,185 @@ func (t *Terminal) Resize(cols, rows int) {
 	if rows < 1 {
 		rows = 1
 	}
-
 	t.mu.Lock()
 	defer t.mu.Unlock()
-
+	if t.closed || t.gt == nil {
+		return
+	}
 	if cols == t.cols && rows == t.rows {
 		return
 	}
-
-	oldCols := t.cols
-	t.primary.resize(cols, rows)
-	t.alt.resize(cols, rows)
-
-	newTabs := make([]bool, cols)
-	copyCols := minInt(oldCols, cols)
-	copy(newTabs[:copyCols], t.tabStops[:copyCols])
-	for i := copyCols; i < cols; i++ {
-		if i > 0 && i%8 == 0 {
-			newTabs[i] = true
-		}
+	if C.ghostty_terminal_resize(t.gt, C.uint16_t(cols), C.uint16_t(rows), 0, 0) == C.GHOSTTY_SUCCESS {
+		t.cols = cols
+		t.rows = rows
+		t.ensureBuffersLocked(cols, rows)
+		t.renderDirty = true
 	}
-	t.tabStops = newTabs
-
-	t.cols = cols
-	t.rows = rows
 }
 
-// Size returns the current terminal width (cols) and height (rows).
-// Caller must hold Lock().
-func (t *Terminal) Size() (cols, rows int) {
-	return t.cols, t.rows
-}
+// CGo callback trampolines (invoked synchronously inside ghostty_terminal_vt_write while t.mu is held).
 
-// Cell returns the cell at column x, row y (0-based).
-// Out-of-bounds coordinates return a default blank cell.
-// Caller must hold Lock().
-func (t *Terminal) Cell(x, y int) Cell {
-	if x < 0 || x >= t.cols || y < 0 || y >= t.rows {
-		return blankCell(ColorDefaultFG, ColorDefaultBG)
-	}
-	return t.active.cells[y*t.cols+x]
-}
-
-// Cursor returns the current 0-based cursor position (x, y).
-// Caller must hold Lock().
-func (t *Terminal) Cursor() (x, y int) {
-	return t.active.curX, t.active.curY
-}
-
-// CursorVisible reports whether the cursor is currently visible (DECTCEM).
-// Caller must hold Lock().
-func (t *Terminal) CursorVisible() bool {
-	return t.cursorVisible
-}
-
-// Title returns the window title set by OSC 0 or OSC 2.
-// Caller must hold Lock().
-func (t *Terminal) Title() string {
-	return t.title
-}
-
-// CWD returns the current working directory set by OSC 7.
-// Caller must hold Lock().
-func (t *Terminal) CWD() string {
-	return t.cwd
-}
-
-// Mode returns the active terminal mode flags.
-// Caller must hold Lock().
-func (t *Terminal) Mode() ModeFlag {
-	return t.mode
-}
-
-func (t *Terminal) isAltScreen() bool {
-	return t.active == &t.alt
-}
-
-func (t *Terminal) breakWideAt(x, y int) {
-	if y < 0 || y >= t.rows || x < 0 || x >= t.cols {
+//export goOnWritePty
+func goOnWritePty(handle C.uintptr_t, data *C.uint8_t, length C.size_t) {
+	if handle == 0 || data == nil || length == 0 {
 		return
 	}
-	idx := y*t.cols + x
-	c := t.active.cells[idx]
-	blank := blankCell(ColorDefaultFG, c.BG)
-	if c.Attr&AttrWide != 0 {
-		t.active.cells[idx] = blank
-		if x+1 < t.cols && t.active.cells[idx+1].Attr&AttrWideContinuation != 0 {
-			t.active.cells[idx+1] = blankCell(ColorDefaultFG, t.active.cells[idx+1].BG)
-		}
-	} else if c.Attr&AttrWideContinuation != 0 {
-		t.active.cells[idx] = blank
-		if x-1 >= 0 && t.active.cells[idx-1].Attr&AttrWide != 0 {
-			t.active.cells[idx-1] = blankCell(ColorDefaultFG, t.active.cells[idx-1].BG)
-		}
-	}
-}
-
-func (t *Terminal) activeCharset() charset {
-	if t.gl == 1 {
-		return t.g1
-	}
-	return t.g0
-}
-
-func mapDECSpecial(r rune) rune {
-	switch r {
-	case '_':
-		return ' '
-	case '`':
-		return '◆'
-	case 'a':
-		return '▒'
-	case 'b':
-		return '␉'
-	case 'c':
-		return '␌'
-	case 'd':
-		return '␍'
-	case 'e':
-		return '␊'
-	case 'f':
-		return '°'
-	case 'g':
-		return '±'
-	case 'h':
-		return '␤'
-	case 'i':
-		return '␋'
-	case 'j':
-		return '┘'
-	case 'k':
-		return '┐'
-	case 'l':
-		return '┌'
-	case 'm':
-		return '└'
-	case 'n':
-		return '┼'
-	case 'o':
-		return '⎺'
-	case 'p':
-		return '⎻'
-	case 'q':
-		return '─'
-	case 'r':
-		return '⎼'
-	case 's':
-		return '⎽'
-	case 't':
-		return '├'
-	case 'u':
-		return '┤'
-	case 'v':
-		return '┴'
-	case 'w':
-		return '┬'
-	case 'x':
-		return '│'
-	case 'y':
-		return '≤'
-	case 'z':
-		return '≥'
-	case '{':
-		return 'π'
-	case '|':
-		return '≠'
-	case '}':
-		return '£'
-	case '~':
-		return '·'
-	default:
-		return r
-	}
-}
-
-func (t *Terminal) print(r rune) {
-	if t.activeCharset() == charsetDECSpecial && r >= '_' && r <= '~' {
-		r = mapDECSpecial(r)
-	}
-
-	w := runeWidth(r)
-	if w == 0 {
+	t, ok := cgo.Handle(handle).Value().(*Terminal)
+	if !ok || t == nil {
 		return
 	}
-
-	if w == 2 && t.cols < 2 {
-		w = 1
-	}
-
-	if t.active.pendingWrap {
-		if t.autoWrap {
-			t.active.curX = 0
-			t.lineFeed()
-		}
-		t.active.pendingWrap = false
-	}
-
-	if w == 2 && t.active.curX == t.cols-1 {
-		if t.autoWrap {
-			t.breakWideAt(t.active.curX, t.active.curY)
-			t.active.cells[t.active.curY*t.cols+t.active.curX] = blankCell(ColorDefaultFG, t.pen.BG)
-			t.active.curX = 0
-			t.lineFeed()
-		} else {
-			t.active.curX = t.cols - 2
-		}
-	}
-
-	if t.insertMode {
-		t.insertCells(t.active.curX, t.active.curY, w)
-	}
-
-	x, y := t.active.curX, t.active.curY
-	t.breakWideAt(x, y)
-	if w == 2 && x+1 < t.cols {
-		t.breakWideAt(x+1, y)
-	}
-
-	attr := t.pen.Attr &^ (AttrWide | AttrWideContinuation)
-	if w == 2 {
-		t.active.cells[y*t.cols+x] = Cell{
-			Char:   r,
-			FG:     t.pen.FG,
-			BG:     t.pen.BG,
-			Attr:   attr | AttrWide,
-			LinkID: t.pen.LinkID,
-		}
-		if x+1 < t.cols {
-			t.active.cells[y*t.cols+x+1] = Cell{
-				Char:   0,
-				FG:     t.pen.FG,
-				BG:     t.pen.BG,
-				Attr:   attr | AttrWideContinuation,
-				LinkID: t.pen.LinkID,
-			}
-		}
-		if x+2 >= t.cols {
-			t.active.curX = t.cols - 1
-			t.active.pendingWrap = true
-		} else {
-			t.active.curX = x + 2
-		}
-	} else {
-		t.active.cells[y*t.cols+x] = Cell{
-			Char:   r,
-			FG:     t.pen.FG,
-			BG:     t.pen.BG,
-			Attr:   attr,
-			LinkID: t.pen.LinkID,
-		}
-		if x+1 >= t.cols {
-			t.active.curX = t.cols - 1
-			t.active.pendingWrap = true
-		} else {
-			t.active.curX = x + 1
-		}
-	}
-}
-
-func (t *Terminal) execute(b byte) {
-	switch b {
-	case '\a': // BEL
-		if t.OnBell != nil {
-			t.pendingEvents = append(t.pendingEvents, terminalEvent{kind: eventBell})
-		}
-	case '\b': // BS
-		t.active.pendingWrap = false
-		if t.active.curX > 0 {
-			t.active.curX--
-		}
-	case '\t': // HT
-		t.active.pendingWrap = false
-		x := t.active.curX + 1
-		for x < t.cols && !t.tabStops[x] {
-			x++
-		}
-		if x >= t.cols {
-			x = t.cols - 1
-		}
-		t.active.curX = x
-	case '\n', '\v', '\f': // LF, VT, FF
-		t.lineFeed()
-	case '\r': // CR
-		t.active.curX = 0
-		t.active.pendingWrap = false
-	case 0x0E: // SO (Shift Out -> G1)
-		t.gl = 1
-	case 0x0F: // SI (Shift In -> G0)
-		t.gl = 0
-	}
-}
-
-func (t *Terminal) lineFeed() {
-	t.active.pendingWrap = false
-	if t.active.curY == t.active.scrollBottom {
-		t.scrollUp(t.active.scrollTop, t.active.scrollBottom, 1)
+	cp := C.GoBytes(unsafe.Pointer(data), C.int(length))
+	// When the caller handles APC (Kitty graphics) via OnAPC, suppress
+	// libghostty-vt's own Kitty graphics replies to avoid duplicate responses.
+	if t.OnAPC != nil && len(cp) >= 3 && cp[0] == 0x1b && cp[1] == '_' && cp[2] == 'G' {
 		return
 	}
-	if t.active.curY < t.rows-1 {
-		t.active.curY++
-	}
-}
-
-func (t *Terminal) reverseIndex() {
-	t.active.pendingWrap = false
-	if t.active.curY == t.active.scrollTop {
-		t.scrollDown(t.active.scrollTop, t.active.scrollBottom, 1)
-		return
-	}
-	if t.active.curY > 0 {
-		t.active.curY--
-	}
-}
-
-func (t *Terminal) scrollUp(top, bottom, n int) {
-	if n <= 0 || top > bottom || top < 0 || bottom >= t.rows {
-		return
-	}
-	height := bottom - top + 1
-	if n >= height {
-		t.active.clearRange(top*t.cols, (bottom+1)*t.cols, ColorDefaultFG, t.pen.BG)
-		return
-	}
-	copy(
-		t.active.cells[top*t.cols:(bottom-n+1)*t.cols],
-		t.active.cells[(top+n)*t.cols:(bottom+1)*t.cols],
-	)
-	t.active.clearRange((bottom-n+1)*t.cols, (bottom+1)*t.cols, ColorDefaultFG, t.pen.BG)
-}
-
-func (t *Terminal) scrollDown(top, bottom, n int) {
-	if n <= 0 || top > bottom || top < 0 || bottom >= t.rows {
-		return
-	}
-	height := bottom - top + 1
-	if n >= height {
-		t.active.clearRange(top*t.cols, (bottom+1)*t.cols, ColorDefaultFG, t.pen.BG)
-		return
-	}
-	copy(
-		t.active.cells[(top+n)*t.cols:(bottom+1)*t.cols],
-		t.active.cells[top*t.cols:(bottom-n+1)*t.cols],
-	)
-	t.active.clearRange(top*t.cols, (top+n)*t.cols, ColorDefaultFG, t.pen.BG)
-}
-
-func (t *Terminal) insertCells(x, y, n int) {
-	if n <= 0 || x < 0 || x >= t.cols || y < 0 || y >= t.rows {
-		return
-	}
-	t.breakWideAt(x, y)
-	if n > t.cols-x {
-		n = t.cols - x
-	}
-	rowStart := y * t.cols
-	if x+n < t.cols {
-		copy(t.active.cells[rowStart+x+n:rowStart+t.cols], t.active.cells[rowStart+x:rowStart+t.cols-n])
-		// If shifting pushed a wide char's right half off the edge, clear the orphan left half.
-		if t.active.cells[rowStart+t.cols-1].Attr&AttrWide != 0 {
-			t.active.cells[rowStart+t.cols-1] = blankCell(ColorDefaultFG, t.pen.BG)
-		}
-	}
-	t.active.clearRange(rowStart+x, rowStart+x+n, ColorDefaultFG, t.pen.BG)
-}
-
-func (t *Terminal) deleteCells(x, y, n int) {
-	if n <= 0 || x < 0 || x >= t.cols || y < 0 || y >= t.rows {
-		return
-	}
-	t.breakWideAt(x, y)
-	if n > t.cols-x {
-		n = t.cols - x
-	}
-	if x+n < t.cols {
-		t.breakWideAt(x+n, y)
-	}
-	rowStart := y * t.cols
-	if x+n < t.cols {
-		copy(t.active.cells[rowStart+x:rowStart+t.cols-n], t.active.cells[rowStart+x+n:rowStart+t.cols])
-	}
-	t.active.clearRange(rowStart+t.cols-n, rowStart+t.cols, ColorDefaultFG, t.pen.BG)
-}
-
-func (t *Terminal) saveCursor() {
-	t.active.saved = savedCursor{
-		x:           t.active.curX,
-		y:           t.active.curY,
-		pendingWrap: t.active.pendingWrap,
-		pen:         t.pen,
-		originMode:  t.originMode,
-		autoWrap:    t.autoWrap,
-		g0:          t.g0,
-		g1:          t.g1,
-		gl:          t.gl,
-	}
-}
-
-func (t *Terminal) restoreCursor() {
-	sc := t.active.saved
-	t.active.curX = clampInt(sc.x, 0, t.cols-1)
-	t.active.curY = clampInt(sc.y, 0, t.rows-1)
-	t.active.pendingWrap = sc.pendingWrap
-	t.pen = sc.pen
-	t.originMode = sc.originMode
-	t.autoWrap = sc.autoWrap
-	t.g0 = sc.g0
-	t.g1 = sc.g1
-	t.gl = sc.gl
-}
-
-func (t *Terminal) escDispatch(intermediates []byte, final byte) {
-	if len(intermediates) == 0 {
-		switch final {
-		case '7': // DECSC
-			t.saveCursor()
-		case '8': // DECRC
-			t.restoreCursor()
-		case 'D': // IND
-			t.lineFeed()
-		case 'E': // NEL
-			t.active.curX = 0
-			t.lineFeed()
-		case 'H': // HTS
-			if t.active.curX >= 0 && t.active.curX < len(t.tabStops) {
-				t.tabStops[t.active.curX] = true
-			}
-		case 'M': // RI
-			t.reverseIndex()
-		case 'c': // RIS
-			t.resetState(false)
-			if t.OnReset != nil {
-				t.pendingEvents = append(t.pendingEvents, terminalEvent{kind: eventReset})
-			}
-		case '\\': // ST
-			// String Terminator outside string state is a no-op.
-		}
-		return
-	}
-
-	if len(intermediates) == 1 {
-		switch intermediates[0] {
-		case '(':
-			if final == '0' {
-				t.g0 = charsetDECSpecial
-			} else if final == 'B' {
-				t.g0 = charsetASCII
-			}
-		case ')':
-			if final == '0' {
-				t.g1 = charsetDECSpecial
-			} else if final == 'B' {
-				t.g1 = charsetASCII
-			}
-		case '#':
-			if final == '8' { // DECALN
-				t.active.scrollTop = 0
-				t.active.scrollBottom = t.rows - 1
-				t.active.curX = 0
-				t.active.curY = 0
-				t.active.pendingWrap = false
-				cell := Cell{Char: 'E', FG: ColorDefaultFG, BG: ColorDefaultBG}
-				for i := range t.active.cells {
-					t.active.cells[i] = cell
-				}
-			}
-		}
-	}
-}
-
-func csiParamAt(params []csiParam, idx, def int) int {
-	if idx < 0 || idx >= len(params) {
-		return def
-	}
-	return params[idx].value(def)
-}
-
-func (t *Terminal) csiDispatch(private byte, params []csiParam, intermediates []byte, final byte) {
-	if private == '?' {
-		t.handlePrivateCSI(params, final)
-		return
-	}
-	if private == '>' {
-		if final == 'c' && csiParamAt(params, 0, 0) == 0 && t.OnReply != nil {
-			t.pendingEvents = append(t.pendingEvents, terminalEvent{
-				kind: eventReply,
-				data: []byte("\x1b[>0;10;1c"),
-			})
-		}
-		return
-	}
-	if private != 0 {
-		return
-	}
-	if len(intermediates) == 1 && intermediates[0] == '!' && final == 'p' {
-		// DECSTR soft reset
-		t.pen = defaultPen()
-		t.originMode = false
-		t.insertMode = false
-		t.autoWrap = true
-		t.cursorVisible = true
-		t.active.scrollTop = 0
-		t.active.scrollBottom = t.rows - 1
-		t.active.pendingWrap = false
-		return
-	}
-	if len(intermediates) > 0 {
-		return
-	}
-
-	switch final {
-	case 'A': // CUU
-		n := maxInt(1, csiParamAt(params, 0, 1))
-		minY := 0
-		if t.active.curY >= t.active.scrollTop {
-			minY = t.active.scrollTop
-		}
-		t.active.curY = maxInt(minY, t.active.curY-n)
-		t.active.pendingWrap = false
-
-	case 'B', 'e': // CUD, VPR
-		n := maxInt(1, csiParamAt(params, 0, 1))
-		maxY := t.rows - 1
-		if t.active.curY <= t.active.scrollBottom {
-			maxY = t.active.scrollBottom
-		}
-		t.active.curY = minInt(maxY, t.active.curY+n)
-		t.active.pendingWrap = false
-
-	case 'C', 'a': // CUF, HPR
-		n := maxInt(1, csiParamAt(params, 0, 1))
-		t.active.curX = minInt(t.cols-1, t.active.curX+n)
-		t.active.pendingWrap = false
-
-	case 'D': // CUB
-		n := maxInt(1, csiParamAt(params, 0, 1))
-		t.active.curX = maxInt(0, t.active.curX-n)
-		t.active.pendingWrap = false
-
-	case 'E': // CNL
-		n := maxInt(1, csiParamAt(params, 0, 1))
-		maxY := t.rows - 1
-		if t.active.curY <= t.active.scrollBottom {
-			maxY = t.active.scrollBottom
-		}
-		t.active.curY = minInt(maxY, t.active.curY+n)
-		t.active.curX = 0
-		t.active.pendingWrap = false
-
-	case 'F': // CPL
-		n := maxInt(1, csiParamAt(params, 0, 1))
-		minY := 0
-		if t.active.curY >= t.active.scrollTop {
-			minY = t.active.scrollTop
-		}
-		t.active.curY = maxInt(minY, t.active.curY-n)
-		t.active.curX = 0
-		t.active.pendingWrap = false
-
-	case 'G', '`': // CHA, HPA
-		col := csiParamAt(params, 0, 1)
-		if col < 1 {
-			col = 1
-		}
-		t.active.curX = clampInt(col-1, 0, t.cols-1)
-		t.active.pendingWrap = false
-
-	case 'H', 'f': // CUP, HVP
-		row := csiParamAt(params, 0, 1)
-		col := csiParamAt(params, 1, 1)
-		if row < 1 {
-			row = 1
-		}
-		if col < 1 {
-			col = 1
-		}
-		t.moveCursorTo(col-1, row-1)
-
-	case 'd': // VPA
-		row := csiParamAt(params, 0, 1)
-		if row < 1 {
-			row = 1
-		}
-		t.moveCursorTo(t.active.curX, row-1)
-
-	case 'J': // ED
-		t.eraseInDisplay(csiParamAt(params, 0, 0))
-
-	case 'K': // EL
-		t.eraseInLine(csiParamAt(params, 0, 0))
-
-	case 'X': // ECH
-		n := maxInt(1, csiParamAt(params, 0, 1))
-		t.eraseChars(n)
-
-	case 'L': // IL
-		n := maxInt(1, csiParamAt(params, 0, 1))
-		if t.active.curY >= t.active.scrollTop && t.active.curY <= t.active.scrollBottom {
-			t.scrollDown(t.active.curY, t.active.scrollBottom, n)
-			t.active.curX = 0
-			t.active.pendingWrap = false
-		}
-
-	case 'M': // DL
-		n := maxInt(1, csiParamAt(params, 0, 1))
-		if t.active.curY >= t.active.scrollTop && t.active.curY <= t.active.scrollBottom {
-			t.scrollUp(t.active.curY, t.active.scrollBottom, n)
-			t.active.curX = 0
-			t.active.pendingWrap = false
-		}
-
-	case '@': // ICH
-		n := maxInt(1, csiParamAt(params, 0, 1))
-		t.active.pendingWrap = false
-		t.insertCells(t.active.curX, t.active.curY, n)
-
-	case 'P': // DCH
-		n := maxInt(1, csiParamAt(params, 0, 1))
-		t.active.pendingWrap = false
-		t.deleteCells(t.active.curX, t.active.curY, n)
-
-	case 'S': // SU
-		n := maxInt(1, csiParamAt(params, 0, 1))
-		t.scrollUp(t.active.scrollTop, t.active.scrollBottom, n)
-
-	case 'T': // SD
-		n := maxInt(1, csiParamAt(params, 0, 1))
-		t.scrollDown(t.active.scrollTop, t.active.scrollBottom, n)
-
-	case 'r': // DECSTBM
-		top := csiParamAt(params, 0, 1)
-		bot := csiParamAt(params, 1, t.rows)
-		if top < 1 {
-			top = 1
-		}
-		if bot < 1 || bot > t.rows {
-			bot = t.rows
-		}
-		if top < bot {
-			t.active.scrollTop = top - 1
-			t.active.scrollBottom = bot - 1
-			t.moveCursorTo(0, 0)
-		}
-
-	case 's': // SCOSC (when no params)
-		if len(params) == 0 {
-			t.saveCursor()
-		}
-
-	case 'u': // SCORC (when no params)
-		if len(params) == 0 {
-			t.restoreCursor()
-		}
-
-	case 'g': // TBC
-		switch csiParamAt(params, 0, 0) {
-		case 0:
-			if t.active.curX >= 0 && t.active.curX < len(t.tabStops) {
-				t.tabStops[t.active.curX] = false
-			}
-		case 3:
-			for i := range t.tabStops {
-				t.tabStops[i] = false
-			}
-		}
-
-	case 'h', 'l': // SM, RM (ANSI modes)
-		set := final == 'h'
-		for _, p := range params {
-			if p.value(0) == 4 { // IRM
-				t.insertMode = set
-			}
-		}
-
-	case 'm': // SGR
-		t.handleSGR(params)
-
-	case 'n': // DSR
-		switch csiParamAt(params, 0, 0) {
-		case 5:
-			if t.OnReply != nil {
-				t.pendingEvents = append(t.pendingEvents, terminalEvent{
-					kind: eventReply,
-					data: []byte("\x1b[0n"),
-				})
-			}
-		case 6:
-			t.replyCursorPosition()
-		}
-
-	case 'c': // DA / DA2
-		if csiParamAt(params, 0, 0) == 0 && t.OnReply != nil {
-			reply := "\x1b[?62;22c"
-			if private == '>' {
-				reply = "\x1b[>0;10;1c"
-			}
-			t.pendingEvents = append(t.pendingEvents, terminalEvent{
-				kind: eventReply,
-				data: []byte(reply),
-			})
-		}
-
-	case 'q': // XTVERSION
-		if private == '>' && csiParamAt(params, 0, 0) == 0 && t.OnReply != nil {
-			t.pendingEvents = append(t.pendingEvents, terminalEvent{
-				kind: eventReply,
-				data: []byte("\x1bP>|gemtty 1.0\x1b\\"),
-			})
-		}
-	}
-}
-
-func (t *Terminal) moveCursorTo(x, y int) {
-	t.active.curX = clampInt(x, 0, t.cols-1)
-	if t.originMode {
-		t.active.curY = clampInt(t.active.scrollTop+y, t.active.scrollTop, t.active.scrollBottom)
-	} else {
-		t.active.curY = clampInt(y, 0, t.rows-1)
-	}
-	t.active.pendingWrap = false
-}
-
-func (t *Terminal) replyCursorPosition() {
-	if t.OnReply == nil {
-		return
-	}
-	row := t.active.curY
-	if t.originMode {
-		row -= t.active.scrollTop
-	}
-	reply := fmt.Appendf(nil, "\x1b[%d;%dR", row+1, t.active.curX+1)
 	t.pendingEvents = append(t.pendingEvents, terminalEvent{
 		kind: eventReply,
-		data: reply,
+		data: cp,
 	})
 }
 
-func (t *Terminal) eraseInDisplay(mode int) {
-	t.active.pendingWrap = false
-	x, y := t.active.curX, t.active.curY
-	switch mode {
-	case 0: // Cursor to end
-		t.breakWideAt(x, y)
-		start := y*t.cols + x
-		t.active.clearRange(start, len(t.active.cells), ColorDefaultFG, t.pen.BG)
-	case 1: // Start to cursor inclusive
-		t.breakWideAt(x, y)
-		end := y*t.cols + x + 1
-		t.active.clearRange(0, end, ColorDefaultFG, t.pen.BG)
-	case 2, 3: // Entire screen
-		t.active.clearAll(ColorDefaultFG, t.pen.BG)
-	}
-}
-
-func (t *Terminal) eraseInLine(mode int) {
-	t.active.pendingWrap = false
-	x, y := t.active.curX, t.active.curY
-	rowStart := y * t.cols
-	switch mode {
-	case 0: // Cursor to end of line
-		t.breakWideAt(x, y)
-		t.active.clearRange(rowStart+x, rowStart+t.cols, ColorDefaultFG, t.pen.BG)
-	case 1: // Start of line to cursor inclusive
-		t.breakWideAt(x, y)
-		t.active.clearRange(rowStart, rowStart+x+1, ColorDefaultFG, t.pen.BG)
-	case 2: // Entire line
-		t.active.clearRange(rowStart, rowStart+t.cols, ColorDefaultFG, t.pen.BG)
-	}
-}
-
-func (t *Terminal) eraseChars(n int) {
-	t.active.pendingWrap = false
-	x, y := t.active.curX, t.active.curY
-	end := minInt(t.cols, x+n)
-	if x >= end {
+//export goOnBell
+func goOnBell(handle C.uintptr_t) {
+	if handle == 0 {
 		return
 	}
-	t.breakWideAt(x, y)
-	t.breakWideAt(end-1, y)
-	rowStart := y * t.cols
-	t.active.clearRange(rowStart+x, rowStart+end, ColorDefaultFG, t.pen.BG)
-}
-
-func (t *Terminal) handlePrivateCSI(params []csiParam, final byte) {
-	if final == 'n' && csiParamAt(params, 0, 0) == 6 {
-		t.replyCursorPosition()
+	t, ok := cgo.Handle(handle).Value().(*Terminal)
+	if !ok || t == nil {
 		return
 	}
-	if final != 'h' && final != 'l' {
-		return
-	}
-	set := final == 'h'
-	for _, p := range params {
-		code := p.value(0)
-		switch code {
-		case 1: // DECCKM
-			t.setModeFlag(ModeAppCursor, set)
-		case 6: // DECOM
-			t.originMode = set
-			t.moveCursorTo(0, 0)
-		case 7: // DECAWM
-			t.autoWrap = set
-		case 25: // DECTCEM
-			t.cursorVisible = set
-		case 47: // AltScreen (no save/clear)
-			t.switchAltScreen(set, false, false)
-		case 1000:
-			t.setModeFlag(ModeMouseButton, set)
-		case 1002:
-			t.setModeFlag(ModeMouseMotion, set)
-		case 1003:
-			t.setModeFlag(ModeMouseAny, set)
-		case 1006:
-			t.setModeFlag(ModeMouseSGR, set)
-		case 1047: // AltScreen (clear alt)
-			t.switchAltScreen(set, true, false)
-		case 1048: // Save/Restore cursor
-			if set {
-				t.saveCursor()
-			} else {
-				t.restoreCursor()
-			}
-		case 1049: // AltScreen + save/restore cursor + clear alt
-			t.switchAltScreen(set, true, true)
-		case 2004: // Bracketed paste
-			t.setModeFlag(ModeBracketedPaste, set)
-		case 2026: // Synchronized output
-			t.setModeFlag(ModeSyncOutput, set)
-		}
-	}
+	t.pendingEvents = append(t.pendingEvents, terminalEvent{kind: eventBell})
 }
 
-func (t *Terminal) setModeFlag(flag ModeFlag, set bool) {
-	if set {
-		t.mode |= flag
+//export goOnReset
+func goOnReset(handle C.uintptr_t) {
+	if handle == 0 {
+		return
+	}
+	t, ok := cgo.Handle(handle).Value().(*Terminal)
+	if !ok || t == nil {
+		return
+	}
+	t.scanner.reset()
+	t.activeLinkID = 0
+	t.title = ""
+	t.pendingEvents = append(t.pendingEvents, terminalEvent{kind: eventReset})
+}
+
+//export goOnTitleChanged
+func goOnTitleChanged(handle C.uintptr_t) {
+	if handle == 0 {
+		return
+	}
+	t, ok := cgo.Handle(handle).Value().(*Terminal)
+	if !ok || t == nil || t.gt == nil {
+		return
+	}
+	var ptr *C.char
+	var length C.size_t
+	C.gemtty_get_title(t.gt, &ptr, &length)
+	if ptr != nil && length > 0 {
+		t.title = C.GoStringN(ptr, C.int(length))
 	} else {
-		t.mode &^= flag
+		t.title = ""
 	}
 }
 
-func (t *Terminal) switchAltScreen(enter, clearAlt, saveRestore bool) {
-	if enter {
-		if t.isAltScreen() {
-			return
-		}
-		if saveRestore {
-			t.saveCursor()
-		}
-		t.active = &t.alt
-		if clearAlt {
-			t.alt.clearAll(ColorDefaultFG, ColorDefaultBG)
-			t.alt.curX = 0
-			t.alt.curY = 0
-			t.alt.pendingWrap = false
-			t.alt.scrollTop = 0
-			t.alt.scrollBottom = t.rows - 1
-		}
-		t.mode |= ModeAltScreen
+//export goOnPwdChanged
+func goOnPwdChanged(handle C.uintptr_t) {
+	if handle == 0 {
 		return
 	}
-
-	if !t.isAltScreen() {
+	t, ok := cgo.Handle(handle).Value().(*Terminal)
+	if !ok || t == nil || t.gt == nil {
 		return
 	}
-	if clearAlt {
-		t.alt.clearAll(ColorDefaultFG, ColorDefaultBG)
-	}
-	t.active = &t.primary
-	t.mode &^= ModeAltScreen
-	if saveRestore {
-		t.restoreCursor()
+	var ptr *C.char
+	var length C.size_t
+	C.gemtty_get_pwd(t.gt, &ptr, &length)
+	if ptr != nil && length > 0 {
+		raw := C.GoStringN(ptr, C.int(length))
+		t.cwd = normalizeOSC7URI(raw)
+	} else {
+		t.cwd = ""
 	}
 }
 
-func (t *Terminal) handleSGR(params []csiParam) {
-	if len(params) == 0 {
-		t.pen = defaultPen()
+//export goOnClipboardWrite
+func goOnClipboardWrite(handle C.uintptr_t, location C.int, data *C.uint8_t, length C.size_t) {
+	if handle == 0 {
 		return
 	}
-
-	for i := 0; i < len(params); i++ {
-		p := params[i]
-		code := p.value(0)
-
-		// Handle colon subparameters if present (e.g. 4:3, 38:2::R:G:B, 38:5:N).
-		if len(p.subs) > 1 {
-			switch code {
-			case 4:
-				style := p.sub(1, 1)
-				if style == 0 {
-					t.pen.Attr &^= AttrUnderline
-				} else {
-					t.pen.Attr |= AttrUnderline
-				}
-			case 38:
-				if c, ok := parseColonColor(p); ok {
-					t.pen.FG = c
-				}
-			case 48:
-				if c, ok := parseColonColor(p); ok {
-					t.pen.BG = c
-				}
-			case 58:
-				// Underline color with subparams: safely consumed.
-			}
-			continue
-		}
-
-		switch {
-		case code == 0:
-			t.pen = defaultPen()
-		case code == 1:
-			t.pen.Attr |= AttrBold
-		case code == 2:
-			t.pen.Attr |= AttrDim
-		case code == 3:
-			t.pen.Attr |= AttrItalic
-		case code == 4:
-			t.pen.Attr |= AttrUnderline
-		case code == 5 || code == 6:
-			t.pen.Attr |= AttrBlink
-		case code == 7:
-			t.pen.Attr |= AttrReverse
-		case code == 8:
-			t.pen.Attr |= AttrHidden
-		case code == 9:
-			t.pen.Attr |= AttrStrikethrough
-		case code == 21:
-			t.pen.Attr &^= AttrBold
-		case code == 22:
-			t.pen.Attr &^= AttrBold | AttrDim
-		case code == 23:
-			t.pen.Attr &^= AttrItalic
-		case code == 24:
-			t.pen.Attr &^= AttrUnderline
-		case code == 25:
-			t.pen.Attr &^= AttrBlink
-		case code == 27:
-			t.pen.Attr &^= AttrReverse
-		case code == 28:
-			t.pen.Attr &^= AttrHidden
-		case code == 29:
-			t.pen.Attr &^= AttrStrikethrough
-		case code >= 30 && code <= 37:
-			t.pen.FG = ColorIndexed(uint8(code - 30))
-		case code == 38:
-			if c, consumed := parseSemicolonColor(params, i); consumed > 0 {
-				t.pen.FG = c
-				i += consumed
-			}
-		case code == 39:
-			t.pen.FG = ColorDefaultFG
-		case code >= 40 && code <= 47:
-			t.pen.BG = ColorIndexed(uint8(code - 40))
-		case code == 48:
-			if c, consumed := parseSemicolonColor(params, i); consumed > 0 {
-				t.pen.BG = c
-				i += consumed
-			}
-		case code == 49:
-			t.pen.BG = ColorDefaultBG
-		case code == 58:
-			if _, consumed := parseSemicolonColor(params, i); consumed > 0 {
-				i += consumed
-			}
-		case code >= 90 && code <= 97:
-			t.pen.FG = ColorIndexed(uint8(8 + code - 90))
-		case code >= 100 && code <= 107:
-			t.pen.BG = ColorIndexed(uint8(8 + code - 100))
-		}
-	}
-}
-
-func parseColonColor(p csiParam) (Color, bool) {
-	if len(p.subs) < 2 {
-		return 0, false
-	}
-	kind := p.sub(1, -1)
-	switch kind {
-	case 5:
-		if len(p.subs) >= 3 && p.subs[2].set {
-			return ColorIndexed(clampU8(p.subs[2].val)), true
-		}
-	case 2:
-		if len(p.subs) >= 6 {
-			// 38:2:CS:R:G:B (standard ITU T.416, e.g. 38:2::R:G:B)
-			return ColorRGB(
-				clampU8(p.sub(3, 0)),
-				clampU8(p.sub(4, 0)),
-				clampU8(p.sub(5, 0)),
-			), true
-		}
-		if len(p.subs) == 5 {
-			// 38:2:R:G:B (colorspace omitted)
-			return ColorRGB(
-				clampU8(p.sub(2, 0)),
-				clampU8(p.sub(3, 0)),
-				clampU8(p.sub(4, 0)),
-			), true
-		}
-	}
-	return 0, false
-}
-
-func parseSemicolonColor(params []csiParam, idx int) (Color, int) {
-	if idx+1 >= len(params) {
-		return 0, 0
-	}
-	kind := params[idx+1].value(-1)
-	switch kind {
-	case 5:
-		if idx+2 >= len(params) {
-			return 0, 1
-		}
-		return ColorIndexed(clampU8(params[idx+2].value(0))), 2
-	case 2:
-		if idx+4 >= len(params) {
-			return 0, 1
-		}
-		r := clampU8(params[idx+2].value(0))
-		g := clampU8(params[idx+3].value(0))
-		b := clampU8(params[idx+4].value(0))
-		return ColorRGB(r, g, b), 4
-	}
-	return 0, 0
-}
-
-func (t *Terminal) oscDispatch(data []byte) {
-	raw := string(data)
-	sep := strings.IndexByte(raw, ';')
-	if sep < 0 {
+	t, ok := cgo.Handle(handle).Value().(*Terminal)
+	if !ok || t == nil {
 		return
 	}
-	code := raw[:sep]
-	payload := raw[sep+1:]
-
-	switch code {
-	case "0", "2":
-		t.title = payload
-	case "7":
-		if strings.HasPrefix(payload, "file://") {
-			if u, err := url.Parse(payload); err == nil && u.Path != "" {
-				t.cwd = u.Path
-				return
-			}
-		}
-		if payload != "" {
-			t.cwd = payload
-		}
-	case "8":
-		paramSep := strings.IndexByte(payload, ';')
-		if paramSep < 0 {
-			return
-		}
-		uri := payload[paramSep+1:]
-		if uri == "" {
-			t.pen.LinkID = 0
-			return
-		}
-		if existing, ok := t.linkByURI[uri]; ok {
-			t.pen.LinkID = existing
-			return
-		}
-		if len(t.links) >= 4096 {
-			return
-		}
-		id := t.nextLinkID
-		t.nextLinkID++
-		t.links[id] = uri
-		t.linkByURI[uri] = id
-		t.pen.LinkID = id
-	case "52":
-		selSep := strings.IndexByte(payload, ';')
-		if selSep < 0 {
-			return
-		}
-		sel := payload[:selSep]
-		b64 := strings.TrimSpace(payload[selSep+1:])
-		if b64 == "" || b64 == "?" {
-			return
-		}
-		decoded, err := base64.StdEncoding.DecodeString(b64)
-		if err != nil {
-			decoded, err = base64.RawStdEncoding.DecodeString(b64)
-		}
-		if err == nil && t.OnClipboard != nil {
-			t.pendingEvents = append(t.pendingEvents, terminalEvent{
-				kind: eventClipboard,
-				str:  sel,
-				data: decoded,
-			})
-		}
-	default:
-		if t.OnOSC != nil {
-			if codeNum, err := strconv.Atoi(code); err == nil && codeNum >= 0 {
-				t.pendingEvents = append(t.pendingEvents, terminalEvent{
-					kind: eventOSC,
-					code: codeNum,
-					str:  payload,
-				})
-			}
-		}
+	sel := "c"
+	if location == C.GHOSTTY_CLIPBOARD_LOCATION_SELECTION {
+		sel = "p"
 	}
-}
-
-func (t *Terminal) apcDispatch(data []byte) {
-	if t.OnAPC == nil {
-		return
+	var cp []byte
+	if data != nil && length > 0 {
+		cp = C.GoBytes(unsafe.Pointer(data), C.int(length))
 	}
-	body := make([]byte, len(data))
-	copy(body, data)
 	t.pendingEvents = append(t.pendingEvents, terminalEvent{
-		kind: eventAPC,
-		data: body,
+		kind: eventClipboard,
+		str:  sel,
+		data: cp,
 	})
 }
 
-func clampU8(v int) uint8 {
-	if v < 0 {
-		return 0
+//export goOnProgress
+func goOnProgress(handle C.uintptr_t, state C.int, progress C.int) {
+	if handle == 0 {
+		return
 	}
-	if v > 255 {
-		return 255
+	t, ok := cgo.Handle(handle).Value().(*Terminal)
+	if !ok || t == nil {
+		return
 	}
-	return uint8(v)
+	t.pendingEvents = append(t.pendingEvents, terminalEvent{
+		kind:  eventProgress,
+		code:  int(state),
+		code2: int(progress),
+	})
 }
 
-func clampInt(v, lo, hi int) int {
-	if v < lo {
-		return lo
+//export goOnNotification
+func goOnNotification(handle C.uintptr_t, title *C.uint8_t, titleLen C.size_t, body *C.uint8_t, bodyLen C.size_t) {
+	if handle == 0 {
+		return
 	}
-	if v > hi {
-		return hi
+	t, ok := cgo.Handle(handle).Value().(*Terminal)
+	if !ok || t == nil {
+		return
 	}
-	return v
+	var titleStr, bodyStr string
+	if title != nil && titleLen > 0 {
+		titleStr = C.GoStringN((*C.char)(unsafe.Pointer(title)), C.int(titleLen))
+	}
+	if body != nil && bodyLen > 0 {
+		bodyStr = C.GoStringN((*C.char)(unsafe.Pointer(body)), C.int(bodyLen))
+	}
+	t.pendingEvents = append(t.pendingEvents, terminalEvent{
+		kind: eventNotification,
+		str:  titleStr,
+		str2: bodyStr,
+	})
 }
 
-func minInt(a, b int) int {
-	if a < b {
-		return a
+func normalizeOSC7URI(raw string) string {
+	// Strip file://hostname prefix and percent-decode path to match GemTty's CWD() convention.
+	path := raw
+	if strings.HasPrefix(path, "file://") {
+		rest := path[len("file://"):]
+		if idx := strings.IndexByte(rest, '/'); idx >= 0 {
+			path = rest[idx:]
+		}
 	}
-	return b
-}
-
-func maxInt(a, b int) int {
-	if a > b {
-		return a
+	if unescaped, err := url.PathUnescape(path); err == nil {
+		return unescaped
 	}
-	return b
+	return path
 }

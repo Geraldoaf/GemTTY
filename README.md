@@ -1,29 +1,49 @@
-# Gemtty
+<p align="center">
+  <img src="packaging/gemtty.svg" alt="Gemtty" width="96" />
+</p>
+
+<h1 align="center">Gemtty</h1>
 
 **Português (BR)** | [English](README.en.md)
 
 ![Go](https://img.shields.io/badge/Go-1.27+-00ADD8?style=flat-square&logo=go&logoColor=white)
-![Raylib](https://img.shields.io/badge/Raylib--Go-OpenGL-E32636?style=flat-square)
+![Flange](https://img.shields.io/badge/flange-Vulkan%201.3%20%2B%20SDL3-E32636?style=flat-square)
+![libghostty-vt](https://img.shields.io/badge/VT-libghostty--vt-4B5563?style=flat-square)
 ![License](https://img.shields.io/badge/License-Apache%202.0-blue?style=flat-square)
 
-Emulador de terminal em Go construído com `raylib-go`, `vt10x` e `pty`, focado em produtividade com tiling nativo, imagens inline e shaders GLSL com hot-reload.
+Emulador de terminal em Go construído com `flange` (Vulkan 1.3 + SDL3), `libghostty-vt` (via CGO) e `pty`, focado em produtividade com tiling nativo, imagens inline, GIFs animados e shaders GLSL/SPIR-V com hot-reload.
+
+---
+
+## 🖼️ Capturas de Tela
+
+| Sem shader | Com shader (`crt.fs`) |
+| :---: | :---: |
+| ![Gemtty sem shader](docs/screenshots/no-shader.png) | ![Gemtty com shader crt.fs](docs/screenshots/with-shader.png) |
 
 ---
 
 ## ✨ Principais Recursos
 
-- **Abas, grupos e tiling BSP:** agrupamento automático por diretório e divisão de painéis estilo Hyprland (*dwindle*).
-- **Interface configurável:** `sidebar`, `topbar` ou `none`, além de menu de configurações integrado (`Ctrl + ,`).
-- **Cores e mídia:** suporte a ANSI/256/TrueColor, transparência real e imagens inline (`OSC 1337` e Kitty `\x1b_G`).
-- **Shaders GLSL com hot-reload:** pipeline multi-pass com 13 shaders prontas em `shaders/` e suporte à Gemtty Shader API (`docs/SHADER_API.md`).
+- **Emulação VT de alta performance:** motor baseado em `libghostty-vt` via CGO.
+- **Renderização GPU com `flange` (Vulkan 1.3 + SDL3):** transparência real, *blur* configurável, imagens inline (`OSC 1337` e Kitty `\x1b_G`) e suporte a GIFs animados.
+- **Abas, grupos e tiling BSP:** agrupamento automático por diretório e divisão de painéis estilo Hyprland (*dwindle*) com *vim motions* e redimensionamento arrastando a divisória.
+- **Interface configurável:** `sidebar` (com estados automática, fixa aberta ou fechada), `topbar` ou `none`, cofre (*Vault*), busca no scrollback, cópia automática ao selecionar texto e menu de configurações integrado (`Ctrl + ,`).
+- **Shaders GLSL com hot-reload:** 13 shaders padrão pré-compiladas em SPIR-V embutidas em `internal/gfx/spv/` (funcionam sem `glslc`) e tradução automática para Vulkan 1.3 com compilação via `glslc` para shaders customizadas (`docs/SHADER_API.md`).
 
 ---
 
 ## 🚀 Como Compilar e Executar
 
 ### Pré-requisitos
-- **Go 1.27+**
-- **Linux** com suporte a **OpenGL 3.3+** (e compositor ativo para transparência real)
+- **Go 1.27+** com **CGO habilitado** (`CGO_ENABLED=1`) e compilador C
+- **`git`** e **`cmake`** (usados automaticamente pelo `make` para baixar e compilar o `flange` de https://github.com/Geraldoaf/flange em `third_party/flange`)
+- **Linux** com **Vulkan 1.3+**, **SDL3**, **HarfBuzz**, **Fontconfig**, **FreeType** e **librsvg** (e compositor ativo para transparência real)
+- **`third_party/libghostty-vt`** (incluso no repositório)
+- **Opcionais:**
+  - `glslc` (`shaderc`) para compilar shaders customizadas ou rodar `make shaders`
+  - `rsvg-convert` (`librsvg2-bin`) para `make icons`
+  - `desktop-file-validate` (`desktop-file-utils`) para `make check-desktop`
 
 ### Passo a passo
 
@@ -32,18 +52,20 @@ Emulador de terminal em Go construído com `raylib-go`, `vt10x` e `pty`, focado 
 git clone https://github.com/Geraldoaf/GemTty.git
 cd GemTty
 
+# Verificar se libghostty-vt e libflange estão disponíveis
+make check-deps
+
 # (Opcional) Criar ~/.config/gemtty/shaders com um template de shader
-go run ./cmd/gemtty --init-shaders
+make init-shaders
 
-# Executar direto em modo dev
-go run ./cmd/gemtty
+# Compilar e executar
+make run
 
-# Compilar o binário em bin/gemtty
-go build -o bin/gemtty ./cmd/gemtty
-./bin/gemtty
+# Apenas compilar o binário em bin/gemtty
+make build
 
 # Rodar os testes
-go test -v ./...
+make test
 ```
 
 ### Instalar no menu de aplicativos
@@ -56,17 +78,20 @@ instalar o binário, os ícones e a entrada `.desktop` no menu do sistema.
 | Comando | O que faz |
 | :--- | :--- |
 | `make` ou `make all` | Compila e instala o binário em `~/.local/bin` (equivale a `make install-bin`) |
+| `make help` | Lista todos os alvos e variáveis disponíveis |
+| `make flange` | Baixa (se necessário) e compila o `flange` em `third_party/flange` |
+| `make check-deps` | Verifica `libghostty-vt` e garante que `libflange.so` está compilada |
 | `make build` | Compila o binário em `bin/gemtty` |
+| `make run` | Compila e executa `bin/gemtty` |
+| `make test` | Executa `CGO_ENABLED=1 go test ./...` |
+| `make shaders` | Regenera `internal/gfx/spv/*.spv` a partir de `shaders/*.fs` (requer `glslc`) |
+| `make init-shaders` | Cria `~/.config/gemtty/shaders` com um template de shader |
 | `make install-bin` | Compila e instala apenas o binário em `$(BINDIR)` |
-| `make test` | Executa `go test ./...` |
 | `make install` | Compila e instala binário, ícones e entrada `.desktop` |
 | `make uninstall` | Remove os arquivos instalados (preserva `~/.config/gemtty`) |
 | `make icons` | Regenera os PNGs do ícone a partir de `packaging/gemtty.svg` |
 | `make check-desktop` | Valida o arquivo `.desktop` gerado |
-| `make clean` | Remove `bin/gemtty` e o binário legado na raiz |
-
-Os alvos `icons` e `check-desktop` precisam, respectivamente, de `rsvg-convert`
-e `desktop-file-validate`.
+| `make clean` | Remove `bin/` e o binário legado na raiz |
 
 #### Destino da instalação
 
@@ -92,6 +117,8 @@ Variáveis aceitas pelo `Makefile`:
 | `BINDIR` | `$(PREFIX)/bin` | Diretório onde o binário é instalado |
 | `DESTDIR` | vazio | Diretório de staging para empacotamento |
 | `GO` | `go` | Comando do Go usado na compilação |
+| `FLANGE_REPO` | `https://github.com/Geraldoaf/flange.git` | Repositório Git usado para baixar o `flange` |
+| `FLANGE_DIR` | `third_party/flange` | Diretório onde o `flange` é clonado e compilado |
 
 O alvo padrão `make` já instala o binário em `~/.local/bin`. Use `make install`
 quando também quiser ícones e a entrada no menu de aplicativos. Para escolher
@@ -165,7 +192,7 @@ absoluto do binário, então funciona mesmo quando `~/.local/bin` não está no
 | `Ctrl + Shift + R` | Recarregar `config.json` e recompilar shader ativa |
 | `Ctrl + Shift + ↑` / `↓` | Aumentar / diminuir opacidade do fundo |
 
-Ao soltar o botão esquerdo após selecionar texto com o mouse, o conteúdo é copiado automaticamente para o clipboard e um aviso aparece na tela.
+Ao soltar o botão esquerdo após selecionar texto com o mouse, o conteúdo é copiado automaticamente para o clipboard e um aviso aparece na tela (configurável por `copy_on_select`).
 
 ---
 
@@ -175,33 +202,47 @@ O arquivo de configuração fica em `~/.config/gemtty/config.json`:
 
 ```json
 {
+  "theme": "",
   "font_family": "",
   "font_size": 18,
+  "line_height": 1.0,
   "background_opacity": 0.88,
+  "blur": false,
+  "target_fps": 60,
   "session_ui": "sidebar",
+  "sidebar_default_state": "auto-hide",
   "pane_gap": 6,
   "pane_border_size": 2,
+  "cursor_style": "block",
+  "scrollback_lines": 10000,
+  "copy_on_select": true,
   "shaders": ["cursor_smear.fs"]
 }
 ```
 
 - `font_family`: nome da família no sistema (ex.: `"MesloLGS Nerd Font Mono"`) ou caminho para `.ttf`/`.otf` (vazio usa a fonte embutida).
+- `line_height`: multiplicador de altura de linha (padrão `1.0`).
 - O menu `Ctrl+,` lista apenas as fontes monoespaçadas instaladas na máquina; a lista suspensa tem rolagem pelo mouse.
 - Fallback automático: Nerd Fonts instaladas são descobertas e carregadas em blocos, priorizando ícones de distribuição, branch e linguagens (Arch Linux, Git, Go, Python, Rust etc.), mesmo que a fonte principal seja outra.
 - `session_ui`: `"sidebar"`, `"topbar"` ou `"none"`.
-- Shaders personalizadas (`.glsl` ou `.fs`) podem ser colocadas em `~/.config/gemtty/shaders/`. Veja detalhes em [docs/SHADER_API.md](docs/SHADER_API.md).
+- `sidebar_default_state`: estado inicial da sidebar (`"auto-hide"`, `"pinned"` ou `"closed"`).
+- `blur`: ativa efeito de *blur* no fundo (combinado com `background_opacity`).
+- `copy_on_select`: copia automaticamente ao soltar o mouse após selecionar texto (padrão `true`).
+- `scrollback_lines`: quantidade de linhas mantidas no histórico de rolagem (padrão `10000`).
+- Shaders personalizadas (`.glsl` ou `.fs`) podem ser colocadas em `~/.config/gemtty/shaders/` (requer `glslc` para compilação em tempo de execução). Veja detalhes em [docs/SHADER_API.md](docs/SHADER_API.md).
 
 ---
 
 ## 🗺️ Roadmap
 
-- [x] Emulação VT100/ANSI com cores 256 e TrueColor
-- [x] Imagens inline (`OSC 1337` e Kitty Graphics)
+- [x] Emulação VT de alta performance com `libghostty-vt`
+- [x] Renderização GPU com `flange` (Vulkan 1.3 + SDL3)
+- [x] Imagens inline (`OSC 1337`, Kitty Graphics) e GIFs animados
 - [x] Abas, agrupamento por diretório e tiling BSP estilo Hyprland
-- [x] Gemtty Shader API v1 com pipeline multi-pass e hot-reload
-- [ ] Sessões SSH nativas (`internal/session`)
-- [x] Seleção de texto com mouse e busca no scrollback
+- [x] Gemtty Shader API v1 com SPIR-V embutido e hot-reload
+- [x] Seleção de texto com mouse, cópia automática e busca no scrollback
 - [x] Temas de cores customizáveis e fallback de fontes (Nerd Fonts / emojis)
+- [ ] Sessões SSH nativas (`internal/session`)
 - [ ] Releases pré-compiladas para Linux
 
 ---

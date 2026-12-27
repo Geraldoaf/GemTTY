@@ -4,7 +4,7 @@ import (
 	"gemtty/internal/layout"
 	"gemtty/internal/terminal"
 
-	rl "github.com/gen2brain/raylib-go/raylib"
+	rl "gemtty/internal/gfx"
 )
 
 type paneState struct {
@@ -117,4 +117,82 @@ func collectLeafIDs(node *layout.Node) []int {
 	left := collectLeafIDs(node.First)
 	right := collectLeafIDs(node.Second)
 	return append(left, right...)
+}
+
+type splitDropZone int
+
+const (
+	dropZoneNone splitDropZone = iota
+	dropZoneLeft
+	dropZoneRight
+	dropZoneTop
+	dropZoneBottom
+)
+
+func computeSplitDropZone(rect rl.Rectangle, pos rl.Vector2) splitDropZone {
+	if rect.Width <= 0 || rect.Height <= 0 {
+		return dropZoneNone
+	}
+	nx := (pos.X - rect.X) / rect.Width
+	ny := (pos.Y - rect.Y) / rect.Height
+	if nx < 0 {
+		nx = 0
+	} else if nx > 1 {
+		nx = 1
+	}
+	if ny < 0 {
+		ny = 0
+	} else if ny > 1 {
+		ny = 1
+	}
+
+	dLeft := nx
+	dRight := 1 - nx
+	dTop := ny
+	dBottom := 1 - ny
+
+	minD := dLeft
+	zone := dropZoneLeft
+	if dRight < minD {
+		minD = dRight
+		zone = dropZoneRight
+	}
+	if dTop < minD {
+		minD = dTop
+		zone = dropZoneTop
+	}
+	if dBottom < minD {
+		zone = dropZoneBottom
+	}
+	return zone
+}
+
+func dropZonePreviewRect(rect rl.Rectangle, zone splitDropZone) rl.Rectangle {
+	switch zone {
+	case dropZoneLeft:
+		return rl.NewRectangle(rect.X, rect.Y, rect.Width*0.5, rect.Height)
+	case dropZoneRight:
+		return rl.NewRectangle(rect.X+rect.Width*0.5, rect.Y, rect.Width*0.5, rect.Height)
+	case dropZoneTop:
+		return rl.NewRectangle(rect.X, rect.Y, rect.Width, rect.Height*0.5)
+	case dropZoneBottom:
+		return rl.NewRectangle(rect.X, rect.Y+rect.Height*0.5, rect.Width, rect.Height*0.5)
+	default:
+		return rect
+	}
+}
+
+func splitInsertOnSide(root *layout.Node, targetPaneID, newPaneID int, zone splitDropZone) (*layout.Node, bool) {
+	axis := layout.AxisVertical
+	if zone == dropZoneTop || zone == dropZoneBottom {
+		axis = layout.AxisHorizontal
+	}
+	nextRoot, ok := layout.SplitAxis(root, targetPaneID, newPaneID, axis)
+	if !ok {
+		return root, false
+	}
+	if zone == dropZoneLeft || zone == dropZoneTop {
+		layout.SwapParentChildren(nextRoot, targetPaneID)
+	}
+	return nextRoot, true
 }

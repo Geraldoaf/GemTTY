@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	rl "github.com/gen2brain/raylib-go/raylib"
+	rl "gemtty/internal/gfx"
 )
 
 type SessionGroup struct {
@@ -28,12 +28,12 @@ type SessionEntry struct {
 }
 
 var groupPalette = [6]rl.Color{
-	rl.NewColor(97, 175, 239, 255),  // Azul
-	rl.NewColor(152, 195, 121, 255), // Verde
-	rl.NewColor(198, 120, 221, 255), // Roxo
-	rl.NewColor(229, 192, 123, 255), // Ambar
-	rl.NewColor(86, 182, 194, 255),  // Ciano
-	rl.NewColor(224, 108, 117, 255), // Coral
+	rl.NewColor(0x60, 0xA5, 0xFA, 255), // folder-blue
+	rl.NewColor(0x34, 0xD3, 0x99, 255), // folder-green
+	rl.NewColor(0xA7, 0x8B, 0xFA, 255), // folder-purple
+	rl.NewColor(0xFB, 0xBF, 0x24, 255), // tertiary/warning
+	rl.NewColor(0x9D, 0xD2, 0xB6, 255), // secondary
+	rl.NewColor(0xFF, 0xB4, 0xAB, 255), // error
 }
 
 func ResolveGroupKey(item SessionItem, autoDirCounts map[string]int) string {

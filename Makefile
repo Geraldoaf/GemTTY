@@ -1,5 +1,6 @@
 APP := gemtty
 GO ?= go
+CGO_ENABLED := 1
 PREFIX ?= $(HOME)/.local
 BINDIR ?= $(PREFIX)/bin
 DESTDIR ?=
@@ -7,15 +8,80 @@ BUILD_DIR := bin
 BUILD_BIN := $(BUILD_DIR)/$(APP)
 ICON_SIZES := 16 32 48 64 128 256
 
-.PHONY: all build install-bin install uninstall test clean icons check-desktop
+FLANGE_REPO ?= https://github.com/Geraldoaf/flange.git
+FLANGE_DIR ?= third_party/flange
+FLANGE_LIB := $(FLANGE_DIR)/build/libflange.so
+GHOSTTY_VT_LIB := third_party/libghostty-vt/lib/libghostty-vt.so
+NPROC := $(shell nproc 2>/dev/null || echo 4)
+
+.PHONY: all help flange check-deps build run init-shaders shaders install-bin install uninstall test clean icons check-desktop
 
 # Por padrão compila e instala apenas o binário no diretório de binários
 # (~/.local/bin). Use "make install" para instalar também ícones e menu.
 all: install-bin
 
-build:
+help:
+	@echo "Alvos disponíveis:"
+	@echo "  all            Compila e instala o binário em \$$(BINDIR) (padrão)"
+	@echo "  build          Compila o binário em $(BUILD_BIN)"
+	@echo "  run            Compila e executa $(BUILD_BIN)"
+	@echo "  test           Executa os testes (go test ./...)"
+	@echo "  shaders        Regenera internal/gfx/spv/*.spv a partir de shaders/*.fs (requer glslc)"
+	@echo "  init-shaders   Cria ~/.config/gemtty/shaders com template de exemplo"
+	@echo "  flange         Baixa (se necessário) e compila o flange em $(FLANGE_DIR)"
+	@echo "  check-deps     Verifica libghostty-vt e garante que libflange está compilada"
+	@echo "  install-bin    Compila e instala apenas o binário em \$$(BINDIR)"
+	@echo "  install        Compila e instala binário, ícones e entrada .desktop"
+	@echo "  uninstall      Remove os arquivos instalados (preserva ~/.config/gemtty)"
+	@echo "  icons          Regenera os PNGs do ícone a partir de packaging/gemtty.svg"
+	@echo "  check-desktop  Valida o arquivo .desktop gerado"
+	@echo "  clean          Remove $(BUILD_DIR)/ e o binário legado na raiz"
+	@echo ""
+	@echo "Variáveis:"
+	@echo "  PREFIX=$(PREFIX)"
+	@echo "  BINDIR=$(BINDIR)"
+	@echo "  DESTDIR=$(DESTDIR)"
+	@echo "  GO=$(GO)"
+	@echo "  FLANGE_REPO=$(FLANGE_REPO)"
+	@echo "  FLANGE_DIR=$(FLANGE_DIR)"
+
+flange: $(FLANGE_LIB)
+
+$(FLANGE_LIB):
+	@if [ ! -f "$(FLANGE_DIR)/CMakeLists.txt" ]; then \
+		command -v git >/dev/null 2>&1 || { echo "Erro: git não encontrado." >&2; exit 1; }; \
+		echo "==> Clonando flange em $(FLANGE_DIR)"; \
+		mkdir -p "$(dir $(FLANGE_DIR))"; \
+		git clone --depth 1 "$(FLANGE_REPO)" "$(FLANGE_DIR)"; \
+	fi
+	@command -v cmake >/dev/null 2>&1 || { echo "Erro: cmake não encontrado." >&2; exit 1; }
+	@echo "==> Compilando flange em $(FLANGE_DIR)/build"
+	cmake -S "$(FLANGE_DIR)" -B "$(FLANGE_DIR)/build"
+	cmake --build "$(FLANGE_DIR)/build" -j$(NPROC)
+
+check-deps: $(FLANGE_LIB)
+	@test -f "$(GHOSTTY_VT_LIB)" || { \
+		echo "Erro: $(GHOSTTY_VT_LIB) não encontrado." >&2; \
+		exit 1; \
+	}
+
+build: check-deps
 	@mkdir -p $(BUILD_DIR)
-	$(GO) build -trimpath -o $(BUILD_BIN) ./cmd/gemtty
+	CGO_ENABLED=$(CGO_ENABLED) $(GO) build -trimpath -o $(BUILD_BIN) ./cmd/gemtty
+
+run: build
+	./$(BUILD_BIN)
+
+init-shaders: check-deps
+	CGO_ENABLED=$(CGO_ENABLED) $(GO) run ./cmd/gemtty --init-shaders
+
+# Regenera os SPIR-V embutidos das shaders padrão em internal/gfx/spv/.
+shaders:
+	@command -v glslc >/dev/null 2>&1 || { \
+		echo "glslc não encontrado (instale shaderc)." >&2; exit 1; \
+	}
+	CGO_ENABLED=$(CGO_ENABLED) GEMTTY_GEN_SPV=1 $(GO) test ./internal/gfx -run TestGenerateBuiltinSPV
+	@echo "Shaders SPIR-V regeneradas em internal/gfx/spv/"
 
 # Compila e copia o binário para $(BINDIR) sem instalar ícones ou .desktop.
 install-bin: build
@@ -31,8 +97,8 @@ install: build
 uninstall:
 	PREFIX="$(PREFIX)" BINDIR="$(BINDIR)" DESTDIR="$(DESTDIR)" ./scripts/install.sh --uninstall
 
-test:
-	$(GO) test ./...
+test: check-deps
+	CGO_ENABLED=$(CGO_ENABLED) $(GO) test ./...
 
 # Regenera os PNGs do ícone a partir de packaging/gemtty.svg.
 icons:
