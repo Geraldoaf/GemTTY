@@ -1,16 +1,43 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-label="Gemtty">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="24 32 208 208" width="256" height="256">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#221d1f"/>
-      <stop offset="1" stop-color="#0f0d0e"/>
-    </linearGradient>
-    <linearGradient id="amber" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#ffd970"/>
-      <stop offset="1" stop-color="#f5c542"/>
-    </linearGradient>
+    <radialGradient id="whiteHappy" cx="45%" cy="35%" r="65%">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="78%" stop-color="#F1F5F9" />
+      <stop offset="100%" stop-color="#CBD5E1" />
+    </radialGradient>
+    <radialGradient id="yolkHappy" cx="38%" cy="30%" r="68%">
+      <stop offset="0%" stop-color="#FEF08A" />
+      <stop offset="42%" stop-color="#FACC15" />
+      <stop offset="82%" stop-color="#F59E0B" />
+      <stop offset="100%" stop-color="#D97706" />
+    </radialGradient>
+    <filter id="shadowHappy" x="-15%" y="-15%" width="130%" height="135%">
+      <feDropShadow dx="0" dy="6" stdDeviation="5" flood-color="#64748B" flood-opacity="0.38" />
+    </filter>
   </defs>
-  <rect x="6" y="6" width="244" height="244" rx="54" fill="url(#bg)"/>
-  <rect x="7.5" y="7.5" width="241" height="241" rx="52.5" fill="none" stroke="#f5c542" stroke-opacity="0.28" stroke-width="3"/>
-  <path d="M82 86 L128 128 L82 170" fill="none" stroke="url(#amber)" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
-  <rect x="143" y="156" width="48" height="17" rx="6" fill="#f2efea" fill-opacity="0.92"/>
+
+  <path d="M 122 58 C 158 50, 188 70, 198 104 C 208 138, 222 164, 198 192 C 174 218, 130 212, 92 214 C 54 216, 36 184, 42 150 C 48 118, 64 106, 80 84 C 94 64, 102 62, 122 58 Z" fill="url(#whiteHappy)" />
+
+  <g filter="url(#shadowHappy)">
+    <path d="M 80 144 C 62 146, 60 160, 76 162 C 82 163, 86 156, 86 150 Z" fill="#F59E0B" stroke="#D97706" stroke-width="2.5" stroke-linejoin="round" />
+    <path d="M 176 144 C 194 146, 196 160, 180 162 C 174 163, 170 156, 170 150 Z" fill="#F59E0B" stroke="#D97706" stroke-width="2.5" stroke-linejoin="round" />
+    <path d="M 128 88 C 154 88, 172 106, 178 132 C 185 158, 174 182, 128 184 C 82 186, 69 160, 78 134 C 86 108, 102 88, 128 88 Z" fill="url(#yolkHappy)" stroke="#D97706" stroke-width="2.5" />
+  </g>
+
+  <path d="M 98 118 C 103 105, 114 99, 125 98" fill="none" stroke="#FEF9C3" stroke-width="6.5" stroke-linecap="round" opacity="0.85" />
+
+  <g id="face-happy">
+    <circle cx="107" cy="136" r="8" fill="#0F172A" />
+    <circle cx="104.5" cy="133" r="3" fill="#FFFFFF" />
+    <circle cx="109.5" cy="139" r="1.4" fill="#FFFFFF" opacity="0.85" />
+
+    <circle cx="149" cy="136" r="8" fill="#0F172A" />
+    <circle cx="146.5" cy="133" r="3" fill="#FFFFFF" />
+    <circle cx="151.5" cy="139" r="1.4" fill="#FFFFFF" opacity="0.85" />
+
+    <ellipse cx="93" cy="149" rx="8.5" ry="4.5" fill="#FB7185" opacity="0.5" />
+    <ellipse cx="163" cy="149" rx="8.5" ry="4.5" fill="#FB7185" opacity="0.5" />
+
+    <path d="M 119 148 Q 128 158 137 148" fill="none" stroke="#0F172A" stroke-width="4.5" stroke-linecap="round" />
+  </g>
 </svg>
