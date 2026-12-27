@@ -132,7 +132,7 @@ func SetConfigFlags(flags uint32) {
 
 // InitWindow initializes libflange, SDL3, and Vulkan 1.3.
 func InitWindow(width, height int32, title string) {
-	flange.SetAppMetadata("Gemtty", "0.2.0", "org.gemtty.terminal")
+	flange.SetAppMetadata("Gemtty", "0.2.0", "gemtty")
 
 	g.winW = int(width)
 	g.winH = int(height)
