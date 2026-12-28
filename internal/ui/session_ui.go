@@ -8,6 +8,7 @@ type SessionItem struct {
 	WorkingDir      string
 	CustomGroupID   string
 	CustomGroupName string
+	Ungrouped       bool
 	IsBusy          bool
 	ProgressState   int
 	ProgressValue   int
@@ -20,6 +21,7 @@ type DrawState struct {
 	TiledGroups      map[string]bool
 	RenamingGroupKey string
 	RenameBuffer     string
+	VaultEnabled     bool
 }
 
 type UIAction struct {
@@ -47,14 +49,10 @@ type SessionUI interface {
 }
 
 func NewSessionUI(mode string) SessionUI {
-	switch mode {
-	case "topbar":
-		return NewTopBar()
-	case "none":
+	if mode == "none" {
 		return &HiddenUI{}
-	default:
-		return NewSidebar()
 	}
+	return NewSidebar()
 }
 
 // HiddenUI representa o modo sem barra visível (controle 100% por atalhos),

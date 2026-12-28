@@ -2,6 +2,7 @@ package gfx
 
 import (
 	"bytes"
+	"gemtty/internal/version"
 	"github.com/Geraldoaf/flange/bindings/go"
 	"image"
 	"image/draw"
@@ -9,6 +10,7 @@ import (
 	"math"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unsafe"
 )
@@ -90,6 +92,7 @@ type state struct {
 	cmds         []flange.DrawCmd
 	arena        []byte
 	firstFrame   bool
+	wakePending  atomic.Bool
 }
 
 var g = &state{
@@ -132,7 +135,7 @@ func SetConfigFlags(flags uint32) {
 
 // InitWindow initializes libflange, SDL3, and Vulkan 1.3.
 func InitWindow(width, height int32, title string) {
-	flange.SetAppMetadata("Gemtty", "0.2.0", "gemtty")
+	flange.SetAppMetadata("Gemtty", version.Version, "gemtty")
 
 	g.winW = int(width)
 	g.winH = int(height)
@@ -232,6 +235,7 @@ func WindowShouldClose() bool {
 			return true
 		}
 	}
+	g.wakePending.Store(false)
 	g.firstFrame = false
 
 	for {
@@ -413,7 +417,7 @@ func SetMouseCursor(shape int) {
 
 // Wake wakes the event loop from a background goroutine (e.g. PTY reader).
 func Wake() {
-	if g.ctx != nil {
+	if g.ctx != nil && g.wakePending.CompareAndSwap(false, true) {
 		g.ctx.Wake()
 	}
 }
@@ -425,10 +429,10 @@ func RequestRedraw() {
 	}
 }
 
-// SetBackgroundBlur enables or disables background blur with the given radius via libflange.
-func SetBackgroundBlur(enabled bool, radius float32) {
+// SetBackgroundBlur enables or disables native compositor backdrop blur (Wayland/X11) via libflange.
+func SetBackgroundBlur(enabled bool, _ float32) {
 	if g.ctx != nil {
-		_ = g.ctx.PostSetBlur(enabled, radius)
+		_ = g.ctx.SetBackdropBlur(enabled)
 	}
 }
 
@@ -583,6 +587,22 @@ func BeginRoundedScissorMode(x, y, width, height int32, radii [4]float32) {
 		x1 := minFloat(r.X+r.W, p.X+p.W)
 		y1 := minFloat(r.Y+r.H, p.Y+p.H)
 		r = flange.Rect{X: x0, Y: y0, W: maxFloat(0, x1-x0), H: maxFloat(0, y1-y0)}
+
+		if radii == [4]float32{} && int(parent) < len(g.clipRadii) {
+			pr := g.clipRadii[parent]
+			if r.X <= p.X+1 && r.Y <= p.Y+1 {
+				radii[0] = pr[0] // TL
+			}
+			if r.X+r.W >= p.X+p.W-1 && r.Y <= p.Y+1 {
+				radii[1] = pr[1] // TR
+			}
+			if r.X+r.W >= p.X+p.W-1 && r.Y+r.H >= p.Y+p.H-1 {
+				radii[2] = pr[2] // BR
+			}
+			if r.X <= p.X+1 && r.Y+r.H >= p.Y+p.H-1 {
+				radii[3] = pr[3] // BL
+			}
+		}
 	}
 	id := uint32(len(g.clipRects))
 	g.clipRects = append(g.clipRects, r)
@@ -978,6 +998,13 @@ func DrawTextEx(font Font, text string, position Vector2, fontSize float32, spac
 
 	var n uint32
 	if h, ok := resolveFontHandle(font, fontSize); ok {
+		if ascent, descent, lineHeight, okM := g.ctx.FontMetrics(h); okM && ascent > 0 && ascent <= fontSize*1.5 && lineHeight > 0 && lineHeight <= fontSize*2.0 {
+			d := descent
+			if d < 0 {
+				d = -d
+			}
+			baselineY = position.Y + (lineHeight-(ascent+d))*0.5 + ascent
+		}
 		if spacing != 0 {
 			n = g.ctx.ShapeTextFontEx(h, text, position.X, baselineY, fc, flange.TextStyle{LetterSpacing: spacing}, dst)
 		} else {

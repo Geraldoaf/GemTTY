@@ -3,6 +3,7 @@
 // Aura de borda reativa ao modo senha (u_password_mode):
 // - Uso normal: contorno ciano/azul muito discreto nas bordas da janela
 // - Modo senha (u_password_mode > 0.5): borda dourada pulsante + vinheta suave de segurança
+// @gemtty animate: password
 
 in vec2 fragTexCoord;
 in vec4 fragColor;

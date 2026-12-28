@@ -124,13 +124,31 @@ func DrawShadow(rect rl.Rectangle, roundness float32) {
 	rl.DrawRectangleRounded(r, roundness, 8, rl.NewColor(0, 0, 0, 48))
 }
 
+var uiOpacity float32 = 1.0
+
+// SetUIOpacity sets the alpha multiplier applied to translucent UI surfaces.
+func SetUIOpacity(opacity float32) {
+	if opacity < 0 {
+		opacity = 0
+	} else if opacity > 1 {
+		opacity = 1
+	}
+	uiOpacity = opacity
+}
+
+// WithUIOpacity returns c with its alpha scaled by the current UI opacity.
+func WithUIOpacity(c rl.Color) rl.Color {
+	c.A = uint8(float32(c.A)*uiOpacity + 0.5)
+	return c
+}
+
 func DrawCard(rect rl.Rectangle, roundness float32) {
-	rl.DrawRectangleRounded(rect, roundness, 10, Theme.SurfaceContainer)
+	rl.DrawRectangleRounded(rect, roundness, 10, WithUIOpacity(Theme.SurfaceContainer))
 	rl.DrawRectangleRoundedLinesEx(rect, roundness, 10, 1, Theme.OutlineVariant)
 }
 
 func DrawButton(font rl.Font, rect rl.Rectangle, label string, primary, hovered bool) bool {
-	bg := Theme.SurfaceContainerHigh
+	bg := WithUIOpacity(Theme.SurfaceContainerHigh)
 	fg := Theme.TextPrimary
 	border := Theme.OutlineVariant
 	if primary {
@@ -143,7 +161,7 @@ func DrawButton(font rl.Font, rect rl.Rectangle, label string, primary, hovered 
 			border = Theme.Primary
 		}
 	} else if hovered {
-		bg = Theme.SurfaceContainerHighest
+		bg = WithUIOpacity(Theme.SurfaceContainerHighest)
 	}
 
 	r := roundnessForRadius(rect, 6)
@@ -160,7 +178,7 @@ func DrawButton(font rl.Font, rect rl.Rectangle, label string, primary, hovered 
 }
 
 func DrawInputBox(font rl.Font, rect rl.Rectangle, text, placeholder string, focused, masked bool) {
-	bg := Theme.Surface
+	bg := WithUIOpacity(Theme.Surface)
 	border := Theme.OutlineVariant
 	thick := float32(1)
 	if focused {
@@ -205,7 +223,7 @@ func DrawKeycap(font rl.Font, x, y float32, key, desc string) float32 {
 	capRect := rl.NewRectangle(x, y, capW, capH)
 
 	r := roundnessForRadius(capRect, 4)
-	rl.DrawRectangleRounded(capRect, r, 6, Theme.SurfaceContainerHigh)
+	rl.DrawRectangleRounded(capRect, r, 6, WithUIOpacity(Theme.SurfaceContainerHigh))
 	rl.DrawRectangleRoundedLinesEx(capRect, r, 6, 1, Theme.OutlineVariant)
 	rl.DrawTextEx(font, key, rl.NewVector2(x+6, y+(capH-fontSize)/2), fontSize, 0, Theme.TextPrimary)
 

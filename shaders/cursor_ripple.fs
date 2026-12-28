@@ -1,6 +1,7 @@
 #version 330
 
 // Onda circular tátil que se expande suavemente toda vez que o cursor se move.
+// @gemtty animate: cursor 0.5
 
 in vec2 fragTexCoord;
 in vec4 fragColor;

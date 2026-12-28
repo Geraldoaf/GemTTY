@@ -102,7 +102,7 @@ func NewInstance(sess session.Stream, cols, rows int) *Instance {
 			inst.exited.Store(true)
 			rl.Wake()
 		}()
-		buf := make([]byte, 4096)
+		buf := make([]byte, 32*1024)
 		for {
 			n, err := inst.Session.Read(buf)
 			if err != nil {

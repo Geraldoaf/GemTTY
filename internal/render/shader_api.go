@@ -68,12 +68,30 @@ type ShaderParamSpec struct {
 	Default []float32
 }
 
+// ShaderAnimateMode controla quando o Gemtty solicita redesenho contínuo para uma shader.
+type ShaderAnimateMode int
+
+const (
+	// AnimateAuto (padrão): anima continuamente se a shader usar u_time/iTime; caso contrário é estática.
+	AnimateAuto ShaderAnimateMode = iota
+	// AnimateNever nunca solicita redesenho contínuo.
+	AnimateNever
+	// AnimateAlways sempre solicita redesenho contínuo.
+	AnimateAlways
+	// AnimateCursor solicita redesenho apenas durante AnimateDuration segundos após o cursor mover.
+	AnimateCursor
+	// AnimatePassword solicita redesenho apenas enquanto u_password_mode estiver ativo.
+	AnimatePassword
+)
+
 // ShaderMeta guarda os metadados extraídos de uma shader antes da compilação.
 type ShaderMeta struct {
-	Name   string
-	Author string
-	Mode   ShaderMode
-	Params []ShaderParamSpec
+	Name            string
+	Author          string
+	Mode            ShaderMode
+	Params          []ShaderParamSpec
+	AnimateMode     ShaderAnimateMode
+	AnimateDuration float32
 }
 
 // ResolvedParam representa um parâmetro já resolvido (override do config.json ou default).
@@ -163,6 +181,12 @@ func ParseShaderMeta(path, src string) ShaderMeta {
 			}
 		case strings.HasPrefix(directive, "author:"):
 			meta.Author = strings.TrimSpace(strings.TrimPrefix(directive, "author:"))
+		case strings.HasPrefix(directive, "animate:"):
+			mode, dur, ok := parseAnimateDirective(strings.TrimSpace(strings.TrimPrefix(directive, "animate:")))
+			if ok {
+				meta.AnimateMode = mode
+				meta.AnimateDuration = dur
+			}
 		case strings.HasPrefix(directive, "param:"):
 			spec, ok := parseParamDirective(strings.TrimSpace(strings.TrimPrefix(directive, "param:")))
 			if !ok {
@@ -177,6 +201,33 @@ func ParseShaderMeta(path, src string) ShaderMeta {
 	}
 
 	return meta
+}
+
+func parseAnimateDirective(raw string) (ShaderAnimateMode, float32, bool) {
+	fields := strings.Fields(strings.ToLower(raw))
+	if len(fields) == 0 {
+		return AnimateAuto, 0, false
+	}
+	switch fields[0] {
+	case "never", "static", "false":
+		return AnimateNever, 0, true
+	case "always", "true":
+		return AnimateAlways, 0, true
+	case "password":
+		return AnimatePassword, 0, true
+	case "cursor":
+		dur := float32(0.5)
+		if len(fields) >= 2 {
+			v, err := strconv.ParseFloat(fields[1], 32)
+			if err != nil || v <= 0 {
+				return AnimateAuto, 0, false
+			}
+			dur = float32(v)
+		}
+		return AnimateCursor, dur, true
+	default:
+		return AnimateAuto, 0, false
+	}
 }
 
 // PrepareFragmentShader analisa os metadados e gera o código GLSL 330 final pronto para OpenGL.

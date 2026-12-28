@@ -328,7 +328,8 @@ func BeginShaderMode(s Shader) {
 	if !ok {
 		return
 	}
-	if g.activeShaderID != s.ID || len(activeShaderChain) > 0 {
+	changed := g.activeShaderID != s.ID || len(activeShaderChain) > 0
+	if changed {
 		if err := g.ctx.PostSetShaderSPV(se.spv); err == nil {
 			g.activeShaderID = s.ID
 			activeShaderChain = nil
@@ -337,7 +338,9 @@ func BeginShaderMode(s Shader) {
 	if g.activeShaderID == s.ID {
 		_ = g.ctx.PostSetUniforms(se.uniforms)
 	}
-	RequestRedraw()
+	if changed {
+		RequestRedraw()
+	}
 }
 
 // SetShaderChain activates a multi-pass post-processing shader chain in sequence.
@@ -393,7 +396,9 @@ func SetShaderChain(shaders []Shader) {
 		}
 	}
 	_ = g.ctx.PostSetUniforms(uniforms)
-	RequestRedraw()
+	if changed {
+		RequestRedraw()
+	}
 }
 
 func EndShaderMode() {}

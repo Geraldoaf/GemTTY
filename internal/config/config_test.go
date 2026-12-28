@@ -124,8 +124,8 @@ func TestLoadParsesShaderParamsAndCleansShaders(t *testing.T) {
 	if cfg.FontSize != 20 {
 		t.Errorf("FontSize = %d, esperado 20", cfg.FontSize)
 	}
-	if cfg.SessionUI != "topbar" {
-		t.Errorf("SessionUI = %q, esperado topbar", cfg.SessionUI)
+	if cfg.SessionUI != "sidebar" {
+		t.Errorf("SessionUI = %q, esperado sidebar", cfg.SessionUI)
 	}
 	if cfg.PaneGap != defaultPaneGap || cfg.PaneBorderSize != defaultPaneBorderSize {
 		t.Errorf("PaneGap/Border padrão incorretos: %v / %v", cfg.PaneGap, cfg.PaneBorderSize)

@@ -33,8 +33,9 @@ type Config struct {
 	WindowPaddingY    int                       `json:"window_padding_y"`
 	WindowDecorations *bool                     `json:"window_decorations,omitempty"`
 	TargetFPS         int                       `json:"target_fps"`
-	SessionUI         string                    `json:"session_ui"`
-	SidebarDefaultState string                  `json:"sidebar_default_state,omitempty"`
+	SessionUI           string                    `json:"session_ui"`
+	SidebarPosition     string                    `json:"sidebar_position,omitempty"`
+	SidebarDefaultState string                    `json:"sidebar_default_state,omitempty"`
 	SidebarWidth      float32                   `json:"sidebar_width,omitempty"`
 	PaneGap           float32                   `json:"pane_gap"`
 	PaneBorderSize    float32                   `json:"pane_border_size"`
@@ -47,7 +48,9 @@ type Config struct {
 	Bell              string                    `json:"bell,omitempty"`
 	DesktopNotifications *bool                  `json:"desktop_notifications,omitempty"`
 	UnsafePasteWarning *bool                    `json:"unsafe_paste_warning,omitempty"`
-	Theme             string                    `json:"theme,omitempty"`
+	VaultEnabled       *bool                    `json:"vault_enabled,omitempty"`
+	AutoGroupByDir     *bool                    `json:"auto_group_by_dir,omitempty"`
+	Theme              string                   `json:"theme,omitempty"`
 	Colors            *ColorOverrides           `json:"colors,omitempty"`
 	Shaders           []string                  `json:"shaders"`
 	ShaderParams      map[string]map[string]any `json:"shader_params"`
@@ -63,7 +66,7 @@ const (
 	defaultBlurRadius          = float32(4.0)
 	defaultWindowPaddingX      = 10
 	defaultWindowPaddingY      = 6
-	defaultTargetFPS           = 60
+	defaultTargetFPS           = 0
 	defaultSessionUI           = "sidebar"
 	defaultSidebarDefaultState = "auto-hide"
 	defaultSidebarWidth        = float32(228)
@@ -235,6 +238,20 @@ func (c Config) IsUnsafePasteWarning() bool {
 	return *c.UnsafePasteWarning
 }
 
+func (c Config) IsVaultEnabled() bool {
+	if c.VaultEnabled == nil {
+		return true
+	}
+	return *c.VaultEnabled
+}
+
+func (c Config) IsAutoGroupByDir() bool {
+	if c.AutoGroupByDir == nil {
+		return true
+	}
+	return *c.AutoGroupByDir
+}
+
 func (c Config) IsInheritWorkingDir() bool {
 	if c.InheritWorkingDir == nil {
 		return true
@@ -370,14 +387,20 @@ func DefaultKeybindings() map[string]string {
 	}
 }
 
-// NormalizeSessionUI garante um modo de UI válido ("sidebar", "topbar" ou "none").
-func NormalizeSessionUI(mode string) string {
-	switch strings.ToLower(strings.TrimSpace(mode)) {
-	case "sidebar", "topbar", "none":
-		return strings.ToLower(strings.TrimSpace(mode))
-	default:
-		return defaultSessionUI
+// NormalizeSidebarPosition garante "left" ou "right".
+func NormalizeSidebarPosition(pos string) string {
+	if strings.ToLower(strings.TrimSpace(pos)) == "right" {
+		return "right"
 	}
+	return "left"
+}
+
+// NormalizeSessionUI garante um modo de UI válido ("sidebar" ou "none").
+func NormalizeSessionUI(mode string) string {
+	if strings.ToLower(strings.TrimSpace(mode)) == "none" {
+		return "none"
+	}
+	return defaultSessionUI
 }
 
 // Load lê a configuração do disco ou retorna os valores padrão caso o arquivo não exista.
@@ -393,6 +416,7 @@ func Load() Config {
 		WindowPaddingY:      defaultWindowPaddingY,
 		TargetFPS:           defaultTargetFPS,
 		SessionUI:           defaultSessionUI,
+		SidebarPosition:     "left",
 		SidebarDefaultState: defaultSidebarDefaultState,
 		SidebarWidth:        defaultSidebarWidth,
 		PaneGap:             defaultPaneGap,
@@ -424,8 +448,10 @@ func normalizeConfig(cfg *Config) {
 	}
 	cfg.LineHeight = ClampLineHeight(cfg.LineHeight)
 	cfg.LetterSpacing = ClampLetterSpacing(cfg.LetterSpacing)
-	if cfg.TargetFPS <= 0 {
+	if cfg.TargetFPS < 0 {
 		cfg.TargetFPS = defaultTargetFPS
+	} else if cfg.TargetFPS > 240 {
+		cfg.TargetFPS = 240
 	}
 	if cfg.BackgroundOpacity <= 0 {
 		cfg.BackgroundOpacity = defaultBackgroundOpacity
@@ -439,6 +465,7 @@ func normalizeConfig(cfg *Config) {
 		cfg.Shell = os.Getenv("SHELL")
 	}
 	cfg.SessionUI = NormalizeSessionUI(cfg.SessionUI)
+	cfg.SidebarPosition = NormalizeSidebarPosition(cfg.SidebarPosition)
 	cfg.SidebarDefaultState = NormalizeSidebarDefaultState(cfg.SidebarDefaultState)
 	cfg.SidebarWidth = ClampSidebarWidth(cfg.SidebarWidth)
 	cfg.CursorStyle = NormalizeCursorStyle(cfg.CursorStyle)

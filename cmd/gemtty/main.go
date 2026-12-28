@@ -7,6 +7,7 @@ import (
 	"gemtty/internal/app"
 	"gemtty/internal/config"
 	"gemtty/internal/render"
+	"gemtty/internal/version"
 	"log"
 	"os"
 	"path/filepath"
@@ -65,7 +66,13 @@ func runInitShaders() error {
 
 func main() {
 	initShaders := flag.Bool("init-shaders", false, "Cria ~/.config/gemtty/shaders com um template de shader e sai")
+	showVersion := flag.Bool("version", false, "Exibe a versão do Gemtty e sai")
 	flag.Parse()
+
+	if *showVersion {
+		fmt.Printf("gemtty %s\n", version.String())
+		return
+	}
 
 	if *initShaders {
 		if err := runInitShaders(); err != nil {

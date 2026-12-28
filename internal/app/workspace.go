@@ -11,6 +11,7 @@ type paneState struct {
 	id             int
 	instance       *terminal.Instance
 	customGroupID  string
+	ungrouped      bool
 	lastCursorRect rl.Rectangle
 	prevCursorRect rl.Rectangle
 	cursorMoveTime float32

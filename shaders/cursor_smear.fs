@@ -1,6 +1,7 @@
 #version 330
 
 // Rastro elástico do cursor (estilo Neovide / Ghostty) mantendo o texto 100% nítido.
+// @gemtty animate: cursor 0.25
 
 in vec2 fragTexCoord;
 in vec4 fragColor;

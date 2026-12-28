@@ -73,11 +73,26 @@ type App struct {
 	renamingGroupKey string
 	renameBuffer     string
 
-	lastWinW int
-	lastWinH int
+	lastWinW        int
+	lastWinH        int
+	pendingResize   bool
+	pendingResizeAt time.Time
 
 	toastText  string
 	toastUntil time.Time
+}
+
+func measureCellMetrics(font rl.Font, fontSize int) (int, int) {
+	glyphSize := rl.MeasureTextEx(font, "MMMMMMMMMM", float32(fontSize), 0)
+	cw := int(math.Round(float64(glyphSize.X) / 10.0))
+	ch := int(math.Round(float64(glyphSize.Y)))
+	if cw < 6 {
+		cw = 6
+	}
+	if ch < 10 {
+		ch = 10
+	}
+	return cw, ch
 }
 
 func New(cfg config.Config, fonts terminal.FontSet, reloadFont func(string, int) terminal.FontSet, availableFonts []string) (*App, error) {
@@ -86,14 +101,7 @@ func New(cfg config.Config, fonts terminal.FontSet, reloadFont func(string, int)
 	}
 
 	font := fonts.Regular
-	glyphSize := rl.MeasureTextEx(font, "M", float32(cfg.FontSize), 0)
-	charWidth, charHeight := int(math.Ceil(float64(glyphSize.X))), int(math.Ceil(float64(glyphSize.Y)))
-	if charWidth <= 0 {
-		charWidth = 10
-	}
-	if charHeight <= 0 {
-		charHeight = 20
-	}
+	charWidth, charHeight := measureCellMetrics(font, cfg.FontSize)
 
 	ui.RegisterCustomThemes(config.LoadCustomThemes())
 	ui.ApplyTheme(cfg.Theme, cfg.Colors)
@@ -147,6 +155,7 @@ func New(cfg config.Config, fonts terminal.FontSet, reloadFont func(string, int)
 	if sb, ok := application.sessionUI.(*ui.Sidebar); ok {
 		sb.SetConfigWidth(config.ClampSidebarWidth(cfg.SidebarWidth))
 		sb.SetDefaultState(cfg.SidebarDefaultState)
+		sb.SetPosition(cfg.SidebarPosition)
 	}
 	if initialToast != "" {
 		application.showToast(initialToast)
@@ -264,6 +273,7 @@ func (app *App) buildSessionItems() []ui.SessionItem {
 			WorkingDir:      pane.instance.WorkingDir(),
 			CustomGroupID:   pane.customGroupID,
 			CustomGroupName: customName,
+			Ungrouped:       pane.ungrouped || !app.cfg.IsAutoGroupByDir(),
 			IsBusy:          pane.instance.IsBusy(),
 			ProgressState:   progState,
 			ProgressValue:   progVal,
@@ -630,11 +640,11 @@ func (app *App) applyFont(family string, newSize int) {
 	app.cfg.FontFamily = family
 	app.cfg.FontSize = newSize
 
-	glyphSize := rl.MeasureTextEx(app.font, "M", float32(newSize), 0)
-	if cw := int(math.Ceil(float64(glyphSize.X))); cw > 0 {
+	cw, ch := measureCellMetrics(app.font, newSize)
+	if cw > 0 {
 		app.charWidth = cw
 	}
-	if ch := int(math.Ceil(float64(glyphSize.Y))); ch > 0 {
+	if ch > 0 {
 		app.charHeight = ch
 	}
 	app.resetCursorAnimations()
@@ -732,6 +742,11 @@ func (app *App) applySessionUI(mode string) {
 	}
 	app.cfg.SessionUI = normalized
 	app.sessionUI = ui.NewSessionUI(normalized)
+	if sb, ok := app.sessionUI.(*ui.Sidebar); ok {
+		sb.SetConfigWidth(config.ClampSidebarWidth(app.cfg.SidebarWidth))
+		sb.SetDefaultState(app.cfg.SidebarDefaultState)
+		sb.SetPosition(app.cfg.SidebarPosition)
+	}
 	app.resetCursorAnimations()
 	app.resizeAllPanes()
 }
@@ -792,6 +807,9 @@ func (app *App) handleSettingsAction(action ui.SettingsAction) {
 	}
 	if action.ConfigChanged {
 		app.applyLiveConfig()
+	}
+	if action.SetShell != nil {
+		app.cfg.Shell = *action.SetShell
 	}
 	if action.ShellChanged {
 		disp := app.cfg.Shell
@@ -1390,8 +1408,20 @@ func (app *App) Update() {
 
 	groupsChanged := app.syncGroups()
 	uiLayoutChanged := !app.settings.IsOpen && app.sessionUI.Update()
-	if groupsChanged || uiLayoutChanged || windowChanged {
+	if groupsChanged || uiLayoutChanged {
+		app.pendingResize = false
 		app.resizeAllPanes()
+	} else if windowChanged {
+		app.pendingResize = true
+		app.pendingResizeAt = time.Now().Add(50 * time.Millisecond)
+		rl.RequestRedraw()
+	} else if app.pendingResize {
+		if time.Now().After(app.pendingResizeAt) {
+			app.pendingResize = false
+			app.resizeAllPanes()
+		} else {
+			rl.RequestRedraw()
+		}
 	}
 
 	if app.handleGroupRenameInput() {
@@ -1535,14 +1565,18 @@ func (app *App) Update() {
 
 	if focused := app.activePane(); focused != nil && focused.instance != nil {
 		if focused.instance.PasswordPromptActive() {
-			if !app.notifiedPwdPrompt && !app.settings.IsOpen {
+			if !app.notifiedPwdPrompt && !app.settings.IsOpen && app.cfg.IsVaultEnabled() {
 				if !app.vaultModal.Open {
-					app.vaultModal.Toggle()
+					app.vaultModal.OpenFloating()
 				}
 				app.notifiedPwdPrompt = true
 			}
 		} else {
 			app.notifiedPwdPrompt = false
+			if app.vaultModal.Open && app.vaultModal.Floating {
+				app.vaultModal.Open = false
+				app.vaultModal.Floating = false
+			}
 		}
 	}
 
@@ -1656,8 +1690,10 @@ func (app *App) drawPaneBorders(group *groupState, panes []layout.PaneBounds, ga
 
 func (app *App) Draw() {
 	rl.BeginDrawing()
+	op := clampOpacity(app.opacity)
+	ui.SetUIOpacity(op)
 	frameBG := ui.Theme.ChromeFrame
-	frameBG.A = uint8(math.Round(float64(clampOpacity(app.opacity)) * 255))
+	frameBG.A = uint8(math.Round(float64(op) * 255))
 	rl.ClearBackground(frameBG)
 
 	tiledMap := make(map[string]bool, len(app.groups))
@@ -1674,6 +1710,7 @@ func (app *App) Draw() {
 		TiledGroups:      tiledMap,
 		RenamingGroupKey: app.renamingGroupKey,
 		RenameBuffer:     app.renameBuffer,
+		VaultEnabled:     app.cfg.IsVaultEnabled(),
 	}
 
 	uiFont := ui.FontOr(ui.Typography.Body, app.font)
@@ -1681,10 +1718,12 @@ func (app *App) Draw() {
 	action := app.sessionUI.Draw(uiFont, state)
 	if !app.settings.IsOpen {
 		if action.OpenSettings {
+			app.vaultModal.Open = false
 			app.settings.Toggle()
 			openedSettingsThisFrame = true
 		}
-		if action.OpenVault {
+		if action.OpenVault && app.cfg.IsVaultEnabled() {
+			app.settings.IsOpen = false
 			app.vaultModal.Toggle()
 		}
 		if action.SetSessionUI != "" && action.SetSessionUI != app.cfg.SessionUI {
@@ -1725,12 +1764,15 @@ func (app *App) Draw() {
 			if pane := app.paneByID[action.MovePaneID]; pane != nil {
 				if action.MoveToGroupKey == "__ungroup__" {
 					pane.customGroupID = ""
+					pane.ungrouped = true
+					app.showToast("Sessão desagrupada")
 				} else if strings.HasPrefix(action.MoveToGroupKey, "custom:") {
 					pane.customGroupID = action.MoveToGroupKey
+					pane.ungrouped = false
+					app.showToast("Sessão movida")
 				}
 				app.syncGroups()
 				app.resizeAllPanes()
-				app.showToast("Sessao movida")
 			}
 		}
 		if action.DropSplitPaneID > 0 {
@@ -1787,17 +1829,26 @@ func (app *App) Draw() {
 	}
 
 	uniforms := app.buildFrameUniforms(app.activePane(), focusedRect, termBounds)
-	rl.DrawRectangleRounded(termBounds, wellRoundness, 10, ui.Theme.Surface)
+	wellBG := ui.Theme.Surface
+	wellBG.A = uint8(math.Round(float64(clampOpacity(app.opacity)) * 255))
+	rl.DrawRectangleRounded(termBounds, wellRoundness, 10, wellBG)
 	rl.BeginRoundedScissorMode(
 		int32(termBounds.X), int32(termBounds.Y),
 		int32(termBounds.Width), int32(termBounds.Height),
 		[4]float32{wellRadius, wellRadius, wellRadius, wellRadius},
 	)
+	if !app.cfg.IsVaultEnabled() {
+		app.vaultModal.Open = false
+	}
 	if app.settings.IsOpen {
 		cfgAction := app.settings.Draw(uiFont, termBounds, &app.cfg, app.opacity, app.pipeline.ActiveSummary(), app.availableFonts)
 		if !openedSettingsThisFrame {
 			app.handleSettingsAction(cfgAction)
 		}
+		app.pipeline.SyncShaders(termBounds, uniforms)
+	} else if app.vaultModal.Open && !app.vaultModal.Floating {
+		vAct := app.vaultModal.Draw(uiFont, termBounds, app.vault.Exists(), app.vault.IsUnlocked(), app.vault.Entries())
+		app.handleVaultAction(vAct)
 		app.pipeline.SyncShaders(termBounds, uniforms)
 	} else {
 		app.pipeline.RenderTerminalPanes(termBounds, paneDraws, uniforms)
@@ -1808,11 +1859,11 @@ func (app *App) Draw() {
 	rl.DrawRectangleRoundedLinesEx(termBounds, wellRoundness, 10, 1, ui.Theme.OutlineVariant)
 
 	render.BeginOverlayBlend()
-	if !app.settings.IsOpen {
+	if !app.settings.IsOpen && !app.vaultModal.Open {
 		app.searchBar.Draw(uiFont, focusedRect)
 	}
-	if app.vaultModal.Open {
-		vAct := app.vaultModal.Draw(uiFont, app.vault.Exists(), app.vault.IsUnlocked(), app.vault.Entries())
+	if app.vaultModal.Open && app.vaultModal.Floating {
+		vAct := app.vaultModal.DrawFloating(uiFont, termBounds, app.vault.Exists(), app.vault.IsUnlocked(), app.vault.Entries())
 		app.handleVaultAction(vAct)
 	}
 	app.drawConfirmModal()
@@ -2069,12 +2120,14 @@ func (app *App) applyLiveConfig() {
 	if sb, ok := app.sessionUI.(*ui.Sidebar); ok {
 		sb.SetConfigWidth(app.cfg.SidebarWidth)
 		sb.SetDefaultState(app.cfg.SidebarDefaultState)
+		sb.SetPosition(app.cfg.SidebarPosition)
 	}
 	for _, pane := range app.panes {
 		if pane != nil && pane.instance != nil && pane.instance.VT != nil {
 			pane.instance.VT.SetScrollbackMaxLines(app.cfg.ScrollbackLines)
 		}
 	}
+	app.syncGroups()
 	app.resizeAllPanes()
 }
 

@@ -26,6 +26,7 @@ type Entry struct {
 	Name      string `json:"name"`
 	Secret    string `json:"secret"`
 	SendEnter bool   `json:"send_enter"`
+	Favorite  bool   `json:"favorite,omitempty"`
 }
 
 type vaultFile struct {

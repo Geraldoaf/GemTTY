@@ -8,13 +8,18 @@ BUILD_DIR := bin
 BUILD_BIN := $(BUILD_DIR)/$(APP)
 ICON_SIZES := 16 32 48 64 128 256
 
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo 0.2.0)
+COMMIT ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo dev)
+BUILD_DATE ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
+LDFLAGS := -X gemtty/internal/version.Version=$(VERSION) -X gemtty/internal/version.Commit=$(COMMIT) -X gemtty/internal/version.BuildDate=$(BUILD_DATE)
+
 FLANGE_REPO ?= https://github.com/Geraldoaf/flange.git
 FLANGE_DIR ?= third_party/flange
 FLANGE_LIB := $(FLANGE_DIR)/build/libflange.so
 GHOSTTY_VT_LIB := third_party/libghostty-vt/lib/libghostty-vt.so
 NPROC := $(shell nproc 2>/dev/null || echo 4)
 
-.PHONY: all help flange check-deps build run init-shaders shaders install-bin install uninstall test clean icons check-desktop
+.PHONY: all help flange check-deps build run init-shaders shaders install-bin install uninstall test clean icons check-desktop changelog
 
 # Por padrão compila e instala apenas o binário no diretório de binários
 # (~/.local/bin). Use "make install" para instalar também ícones e menu.
@@ -35,6 +40,7 @@ help:
 	@echo "  uninstall      Remove os arquivos instalados (preserva ~/.config/gemtty)"
 	@echo "  icons          Regenera os PNGs do ícone a partir de packaging/gemtty.svg"
 	@echo "  check-desktop  Valida o arquivo .desktop gerado"
+	@echo "  changelog      Gera notas de release a partir dos commits semânticos"
 	@echo "  clean          Remove $(BUILD_DIR)/ e o binário legado na raiz"
 	@echo ""
 	@echo "Variáveis:"
@@ -67,7 +73,7 @@ check-deps: $(FLANGE_LIB)
 
 build: check-deps
 	@mkdir -p $(BUILD_DIR)
-	CGO_ENABLED=$(CGO_ENABLED) $(GO) build -trimpath -o $(BUILD_BIN) ./cmd/gemtty
+	CGO_ENABLED=$(CGO_ENABLED) $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $(BUILD_BIN) ./cmd/gemtty
 
 run: build
 	./$(BUILD_BIN)
@@ -121,6 +127,9 @@ check-desktop:
 	sed -e "s|@EXEC@|$(BINDIR)/$(APP)|g" packaging/gemtty.desktop.in > "$$tmpdir/$(APP).desktop"; \
 	desktop-file-validate "$$tmpdir/$(APP).desktop"; \
 	rm -rf "$$tmpdir"
+
+changelog:
+	@./scripts/changelog.sh $(RANGE)
 
 clean:
 	rm -rf $(BUILD_DIR) $(APP)

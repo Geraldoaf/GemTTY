@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"gemtty/internal/config"
+	"gemtty/internal/version"
 	"math"
 	"os"
 	"path/filepath"
@@ -25,6 +26,7 @@ type SettingsAction struct {
 	BorderDelta     float32
 	SaveConfig      bool
 	ConfigChanged   bool
+	SetShell        *string
 	ShellChanged    bool
 	ApplyColors     *config.ColorOverrides
 	SaveCustomTheme string
@@ -37,10 +39,14 @@ type SettingsModal struct {
 	EditingField     string
 	HexInput         string
 	ThemeNameInput   string
+	ShellInput       string
 	SelectedANSI     int
 	FontDropdownOpen bool
 	FontScrollOffset int
 	TabScroll        [6]float32
+	tabMaxScroll     [6]float32
+	tabMaxKnown      [6]bool
+	toggleAnim       map[string]float32
 	availableShells  []string
 }
 
@@ -58,12 +64,30 @@ func (modal *SettingsModal) Toggle() {
 
 func (modal *SettingsModal) HandleInput() SettingsAction {
 	var action SettingsAction
-	if !modal.IsOpen || modal.ActiveTab != 4 || modal.EditingField == "" {
+	if !modal.IsOpen || modal.EditingField == "" {
 		return action
 	}
 
 	if rl.IsKeyPressed(rl.KeyEscape) {
 		modal.EditingField = ""
+		return action
+	}
+
+	if modal.EditingField == "shell" {
+		readTypedChars(&modal.ShellInput)
+		if rl.IsKeyPressed(rl.KeyBackspace) || rl.IsKeyPressedRepeat(rl.KeyBackspace) {
+			modal.ShellInput = popLastRune(modal.ShellInput)
+		}
+		if rl.IsKeyPressed(rl.KeyEnter) || rl.IsKeyPressed(rl.KeyKpEnter) {
+			val := strings.TrimSpace(modal.ShellInput)
+			action.SetShell = &val
+			action.ShellChanged = true
+			modal.EditingField = ""
+		}
+		return action
+	}
+
+	if modal.ActiveTab != 4 {
 		return action
 	}
 
@@ -146,30 +170,78 @@ var ghostShellSettingsTabs = []struct {
 	{5, "Atalhos"},
 }
 
-func drawToggleSwitch(rect rl.Rectangle, on bool, mouse rl.Vector2) bool {
-	hovered := rl.CheckCollisionPointRec(mouse, rect)
-	if on {
-		bg := Theme.Primary
-		if hovered {
-			bg = Theme.Secondary
-		}
-		rl.DrawRectangleRounded(rect, 1.0, 12, bg)
-		knobR := (rect.Height - 6) * 0.5
-		knobX := rect.X + rect.Width - knobR - 3
-		knobY := rect.Y + rect.Height*0.5
-		rl.DrawCircleV(rl.NewVector2(knobX, knobY), knobR, rl.NewColor(255, 255, 255, 255))
-	} else {
-		bg := Theme.SurfaceContainerHigh
-		if hovered {
-			bg = Theme.SurfaceContainerHighest
-		}
-		rl.DrawRectangleRounded(rect, 1.0, 12, bg)
-		rl.DrawRectangleRoundedLinesEx(rect, 1.0, 12, 1, Theme.OutlineVariant)
-		knobR := (rect.Height - 6) * 0.5
-		knobX := rect.X + knobR + 3
-		knobY := rect.Y + rect.Height*0.5
-		rl.DrawCircleV(rl.NewVector2(knobX, knobY), knobR, Theme.OnChromeMuted)
+func lerpColor(a, b rl.Color, t float32) rl.Color {
+	return rl.NewColor(
+		uint8(float32(a.R)+(float32(b.R)-float32(a.R))*t+0.5),
+		uint8(float32(a.G)+(float32(b.G)-float32(a.G))*t+0.5),
+		uint8(float32(a.B)+(float32(b.B)-float32(a.B))*t+0.5),
+		uint8(float32(a.A)+(float32(b.A)-float32(a.A))*t+0.5),
+	)
+}
+
+func (modal *SettingsModal) drawToggleSwitch(id string, rect rl.Rectangle, on bool, mouse rl.Vector2) bool {
+	if modal.toggleAnim == nil {
+		modal.toggleAnim = make(map[string]float32)
 	}
+	target := float32(0)
+	if on {
+		target = 1
+	}
+	cur, ok := modal.toggleAnim[id]
+	if !ok {
+		cur = target
+	}
+	diff := target - cur
+	if diff > 0.005 || diff < -0.005 {
+		dt := rl.GetFrameTime()
+		if dt <= 0 || dt > 0.05 {
+			dt = 0.016
+		}
+		step := dt / 0.09 // 90ms state-change rhythm from GhostShell design system
+		if diff > 0 {
+			cur += step
+			if cur > target {
+				cur = target
+			}
+		} else {
+			cur -= step
+			if cur < target {
+				cur = target
+			}
+		}
+		rl.RequestRedraw()
+	} else {
+		cur = target
+	}
+	modal.toggleAnim[id] = cur
+
+	// Ease-out curve: 1 - (1 - t)^2
+	inv := 1 - cur
+	eased := 1 - inv*inv
+
+	hovered := rl.CheckCollisionPointRec(mouse, rect)
+	offBG := Theme.SurfaceContainerHigh
+	onBG := Theme.Primary
+	if hovered {
+		offBG = Theme.SurfaceContainerHighest
+		onBG = Theme.Secondary
+	}
+	bg := lerpColor(offBG, onBG, eased)
+	rl.DrawRectangleRounded(rect, 1.0, 12, bg)
+	if eased < 0.99 {
+		border := Theme.OutlineVariant
+		border.A = uint8(float32(border.A) * (1 - eased))
+		rl.DrawRectangleRoundedLinesEx(rect, 1.0, 12, 1, border)
+	}
+
+	knobR := (rect.Height - 6) * 0.5
+	leftX := rect.X + knobR + 3
+	rightX := rect.X + rect.Width - knobR - 3
+	knobX := leftX + (rightX-leftX)*eased
+	knobY := rect.Y + rect.Height*0.5
+	knobCol := lerpColor(Theme.OnChromeMuted, rl.NewColor(255, 255, 255, 255), eased)
+	rl.DrawCircleV(rl.NewVector2(knobX, knobY), knobR, knobCol)
+
 	return hovered && rl.IsMouseButtonPressed(rl.MouseLeftButton)
 }
 
@@ -182,7 +254,7 @@ func drawSettingsSectionHeader(headFont, bodyFont rl.Font, x, y float32, title, 
 
 func drawSettingsCardBg(rect rl.Rectangle) {
 	r := roundnessForRadius(rect, 8)
-	rl.DrawRectangleRounded(rect, r, 10, Theme.SurfaceContainerLow)
+	rl.DrawRectangleRounded(rect, r, 10, WithUIOpacity(Theme.SurfaceContainerLow))
 	rl.DrawRectangleRoundedLinesEx(rect, r, 10, 1, Theme.OutlineVariant)
 }
 
@@ -214,7 +286,7 @@ func (modal *SettingsModal) Draw(font rl.Font, bounds rl.Rectangle, cfg *config.
 	// Header row
 	headerY := bounds.Y + 24
 	rl.DrawTextEx(headFont, "Configurações", rl.NewVector2(baseX, headerY), TypeHeadlineLg, TrackHeadlineLg, Theme.OnChromeFrame)
-	rl.DrawTextEx(monoFont, "~/.config/gemtty/config.json", rl.NewVector2(baseX, headerY+28), TypeMonoSm, 0, Theme.OnChromeMuted)
+	rl.DrawTextEx(monoFont, fmt.Sprintf("~/.config/gemtty/config.json · %s", version.Version), rl.NewVector2(baseX, headerY+28), TypeMonoSm, 0, Theme.OnChromeMuted)
 
 	rightEdge := baseX + innerW
 	saveBtn := rl.NewRectangle(rightEdge-146, headerY+4, 146, 32)
@@ -274,6 +346,9 @@ func (modal *SettingsModal) Draw(font rl.Font, bounds rl.Rectangle, cfg *config.
 			if modal.TabScroll[modal.ActiveTab] < 0 {
 				modal.TabScroll[modal.ActiveTab] = 0
 			}
+			if modal.tabMaxKnown[modal.ActiveTab] && modal.TabScroll[modal.ActiveTab] > modal.tabMaxScroll[modal.ActiveTab] {
+				modal.TabScroll[modal.ActiveTab] = modal.tabMaxScroll[modal.ActiveTab]
+			}
 		}
 	}
 
@@ -298,6 +373,8 @@ func (modal *SettingsModal) Draw(font rl.Font, bounds rl.Rectangle, cfg *config.
 	if maxScroll < 0 {
 		maxScroll = 0
 	}
+	modal.tabMaxScroll[modal.ActiveTab] = maxScroll
+	modal.tabMaxKnown[modal.ActiveTab] = true
 	if modal.TabScroll[modal.ActiveTab] > maxScroll {
 		modal.TabScroll[modal.ActiveTab] = maxScroll
 	}
@@ -324,37 +401,37 @@ func (modal *SettingsModal) drawGeneralPage(
 
 	// Section 1: Aparência e barra
 	y = drawSettingsSectionHeader(titleFont, bodyFont, baseX, y, "Aparência e barra", "Escolha como as sessões são exibidas e as cores do buffer do terminal.")
-	card1 := rl.NewRectangle(baseX, y, innerW, rowH*3)
+	card1 := rl.NewRectangle(baseX, y, innerW, rowH*5)
 	drawSettingsCardBg(card1)
 
-	// Row 1.1: Modo de exibição da barra
+	// Row 1.1: Posição da barra lateral
 	rY := card1.Y
-	drawSettingsRowText(bodyFont, baseX+18, rY, rowH, "Modo de exibição da barra", "Alterne entre barra lateral de pastas, top bar compacta ou modo limpo.")
-	segContainer := rl.NewRectangle(baseX+innerW-274, rY+15, 256, 28)
-	rl.DrawRectangleRounded(segContainer, 1.0, 12, Theme.Surface)
+	drawSettingsRowText(bodyFont, baseX+18, rY, rowH, "Posição da barra lateral", "Escolha em qual lado da janela a barra lateral fica posicionada.")
+	segContainer := rl.NewRectangle(baseX+innerW-196, rY+15, 178, 28)
+	rl.DrawRectangleRounded(segContainer, 1.0, 12, WithUIOpacity(Theme.Surface))
 	rl.DrawRectangleRoundedLinesEx(segContainer, 1.0, 12, 1, Theme.OutlineVariant)
-	modes := [3]struct{ id, label string }{
-		{"sidebar", "Barra lateral"},
-		{"topbar", "Top bar"},
-		{"none", "Sem barra"},
+	positions := [2]struct{ id, label string }{
+		{"left", "Esquerda"},
+		{"right", "Direita"},
 	}
-	segW := (segContainer.Width - 6) / 3
-	for i, m := range modes {
+	segW := (segContainer.Width - 6) / 2
+	for i, pos := range positions {
 		sr := rl.NewRectangle(segContainer.X+3+float32(i)*segW, segContainer.Y+3, segW, segContainer.Height-6)
-		active := cfg.SessionUI == m.id
+		active := config.NormalizeSidebarPosition(cfg.SidebarPosition) == pos.id
 		hovered := rl.CheckCollisionPointRec(mouse, sr)
 		tc := Theme.OnChromeMuted
 		if active {
-			rl.DrawRectangleRounded(sr, 1.0, 10, Theme.ChromeActive)
+			rl.DrawRectangleRounded(sr, 1.0, 10, WithUIOpacity(Theme.ChromeActive))
 			tc = Theme.OnChromeActive
 		} else if hovered {
-			rl.DrawRectangleRounded(sr, 1.0, 10, Theme.ChromeHover)
+			rl.DrawRectangleRounded(sr, 1.0, 10, WithUIOpacity(Theme.ChromeHover))
 			tc = Theme.OnChromeFrame
 		}
-		sz := rl.MeasureTextEx(labelFont, m.label, TypeLabelSm, 0)
-		rl.DrawTextEx(labelFont, m.label, rl.NewVector2(sr.X+(sr.Width-sz.X)/2, sr.Y+(sr.Height-sz.Y)/2), TypeLabelSm, 0, tc)
+		sz := rl.MeasureTextEx(labelFont, pos.label, TypeLabelSm, 0)
+		rl.DrawTextEx(labelFont, pos.label, rl.NewVector2(sr.X+(sr.Width-sz.X)/2, sr.Y+(sr.Height-sz.Y)/2), TypeLabelSm, 0, tc)
 		if !active && hovered && rl.IsMouseButtonPressed(rl.MouseLeftButton) {
-			action.SetSessionUI = m.id
+			cfg.SidebarPosition = pos.id
+			action.ConfigChanged = true
 		}
 	}
 
@@ -367,7 +444,7 @@ func (modal *SettingsModal) drawGeneralPage(
 		action.ThemeStep = 1
 	}
 	themePill := rl.NewRectangle(themeRight-162, rY+15, 124, 28)
-	rl.DrawRectangleRounded(themePill, roundnessForRadius(themePill, 6), 6, Theme.SurfaceContainerHigh)
+	rl.DrawRectangleRounded(themePill, roundnessForRadius(themePill, 6), 6, WithUIOpacity(Theme.SurfaceContainerHigh))
 	rl.DrawRectangleRoundedLinesEx(themePill, roundnessForRadius(themePill, 6), 6, 1, Theme.OutlineVariant)
 	tSz := rl.MeasureTextEx(monoFont, cfg.Theme, TypeMonoSm, 0)
 	rl.DrawTextEx(monoFont, cfg.Theme, rl.NewVector2(themePill.X+(themePill.Width-tSz.X)/2, themePill.Y+(themePill.Height-tSz.Y)/2), TypeMonoSm, 0, Theme.OnChromeFrame)
@@ -384,12 +461,60 @@ func (modal *SettingsModal) drawGeneralPage(
 	}
 	opText := fmt.Sprintf("%.0f%%", opacity*100)
 	opPill := rl.NewRectangle(themeRight-96, rY+15, 58, 28)
-	rl.DrawRectangleRounded(opPill, roundnessForRadius(opPill, 6), 6, Theme.SurfaceContainerHigh)
+	rl.DrawRectangleRounded(opPill, roundnessForRadius(opPill, 6), 6, WithUIOpacity(Theme.SurfaceContainerHigh))
 	rl.DrawRectangleRoundedLinesEx(opPill, roundnessForRadius(opPill, 6), 6, 1, Theme.OutlineVariant)
 	opSz := rl.MeasureTextEx(monoFont, opText, TypeMonoSm, 0)
 	rl.DrawTextEx(monoFont, opText, rl.NewVector2(opPill.X+(opPill.Width-opSz.X)/2, opPill.Y+(opPill.Height-opSz.Y)/2), TypeMonoSm, 0, Theme.OnChromeFrame)
 	if drawOptionButton(labelFont, rl.NewRectangle(themeRight-134, rY+15, 32, 28), "-", false, mouse) {
 		action.OpacityDelta = -0.05
+	}
+
+	// Row 1.4: Desfoque de fundo (Blur)
+	rY += rowH
+	rl.DrawLineEx(rl.NewVector2(baseX, rY), rl.NewVector2(baseX+innerW, rY), 1, Theme.OutlineVariant)
+	drawSettingsRowText(bodyFont, baseX+18, rY, rowH, "Desfoque de fundo (Blur)", "Aplica desfoque nativo do compositor (Wayland/X11) atrás da janela translúcida.")
+	if modal.drawToggleSwitch("bg_blur", rl.NewRectangle(themeRight-40, rY+19, 40, 20), cfg.Blur, mouse) {
+		cfg.Blur = !cfg.Blur
+		action.ConfigChanged = true
+	}
+
+	// Row 1.5: Taxa de quadros (FPS)
+	rY += rowH
+	rl.DrawLineEx(rl.NewVector2(baseX, rY), rl.NewVector2(baseX+innerW, rY), 1, Theme.OutlineVariant)
+	drawSettingsRowText(bodyFont, baseX+18, rY, rowH, "Taxa de quadros (FPS)", "Auto segue o refresh rate do monitor; limite manual aplica ao reiniciar.")
+	fpsSteps := [8]int{0, 30, 60, 90, 120, 144, 165, 240}
+	stepFPS := func(delta int) {
+		idx := 0
+		for i, v := range fpsSteps {
+			if cfg.TargetFPS <= v {
+				idx = i
+				break
+			}
+			idx = i
+		}
+		next := idx + delta
+		if next < 0 {
+			next = 0
+		} else if next >= len(fpsSteps) {
+			next = len(fpsSteps) - 1
+		}
+		cfg.TargetFPS = fpsSteps[next]
+		action.ConfigChanged = true
+	}
+	if drawOptionButton(labelFont, rl.NewRectangle(themeRight-32, rY+15, 32, 28), "+", false, mouse) {
+		stepFPS(1)
+	}
+	fpsText := "Auto"
+	if cfg.TargetFPS > 0 {
+		fpsText = fmt.Sprintf("%d FPS", cfg.TargetFPS)
+	}
+	fpsPill := rl.NewRectangle(themeRight-120, rY+15, 82, 28)
+	rl.DrawRectangleRounded(fpsPill, roundnessForRadius(fpsPill, 6), 6, WithUIOpacity(Theme.SurfaceContainerHigh))
+	rl.DrawRectangleRoundedLinesEx(fpsPill, roundnessForRadius(fpsPill, 6), 6, 1, Theme.OutlineVariant)
+	fSz := rl.MeasureTextEx(monoFont, fpsText, TypeMonoSm, 0)
+	rl.DrawTextEx(monoFont, fpsText, rl.NewVector2(fpsPill.X+(fpsPill.Width-fSz.X)/2, fpsPill.Y+(fpsPill.Height-fSz.Y)/2), TypeMonoSm, 0, Theme.OnChromeFrame)
+	if drawOptionButton(labelFont, rl.NewRectangle(themeRight-158, rY+15, 32, 28), "-", false, mouse) {
+		stepFPS(-1)
 	}
 
 	y = card1.Y + card1.Height + 28
@@ -411,7 +536,7 @@ func (modal *SettingsModal) drawGeneralPage(
 	if drawOptionButton(labelFont, sizeMinus, "-", false, mouse) {
 		action.FontSizeDelta = -1
 	}
-	rl.DrawRectangleRounded(sizePill, roundnessForRadius(sizePill, 6), 6, Theme.SurfaceContainerHigh)
+	rl.DrawRectangleRounded(sizePill, roundnessForRadius(sizePill, 6), 6, WithUIOpacity(Theme.SurfaceContainerHigh))
 	rl.DrawRectangleRoundedLinesEx(sizePill, roundnessForRadius(sizePill, 6), 6, 1, Theme.OutlineVariant)
 	szText := fmt.Sprintf("%dpx", cfg.FontSize)
 	szMeasure := rl.MeasureTextEx(monoFont, szText, TypeMonoSm, 0)
@@ -436,7 +561,7 @@ func (modal *SettingsModal) drawGeneralPage(
 		{"underline", "Sublinhado"},
 	}
 	cSegRect := rl.NewRectangle(themeRight-236, rY+15, 236, 28)
-	rl.DrawRectangleRounded(cSegRect, 1.0, 12, Theme.Surface)
+	rl.DrawRectangleRounded(cSegRect, 1.0, 12, WithUIOpacity(Theme.Surface))
 	rl.DrawRectangleRoundedLinesEx(cSegRect, 1.0, 12, 1, Theme.OutlineVariant)
 	cSegW := (cSegRect.Width - 6) / 3
 	for i, cm := range cursorModes {
@@ -445,10 +570,10 @@ func (modal *SettingsModal) drawGeneralPage(
 		hovered := rl.CheckCollisionPointRec(mouse, sr)
 		tc := Theme.OnChromeMuted
 		if active {
-			rl.DrawRectangleRounded(sr, 1.0, 10, Theme.ChromeActive)
+			rl.DrawRectangleRounded(sr, 1.0, 10, WithUIOpacity(Theme.ChromeActive))
 			tc = Theme.OnChromeActive
 		} else if hovered {
-			rl.DrawRectangleRounded(sr, 1.0, 10, Theme.ChromeHover)
+			rl.DrawRectangleRounded(sr, 1.0, 10, WithUIOpacity(Theme.ChromeHover))
 			tc = Theme.OnChromeFrame
 		}
 		sz := rl.MeasureTextEx(labelFont, cm.label, TypeLabelSm, 0)
@@ -463,7 +588,7 @@ func (modal *SettingsModal) drawGeneralPage(
 	rY += rowH
 	rl.DrawLineEx(rl.NewVector2(baseX, rY), rl.NewVector2(baseX+innerW, rY), 1, Theme.OutlineVariant)
 	drawSettingsRowText(bodyFont, baseX+18, rY, rowH, "Cursor piscante", "Alterna a visibilidade do cursor enquanto a janela está em foco.")
-	if drawToggleSwitch(rl.NewRectangle(themeRight-40, rY+19, 40, 20), cfg.IsCursorBlink(), mouse) {
+	if modal.drawToggleSwitch("cursor_blink", rl.NewRectangle(themeRight-40, rY+19, 40, 20), cfg.IsCursorBlink(), mouse) {
 		v := !cfg.IsCursorBlink()
 		cfg.CursorBlink = &v
 		action.ConfigChanged = true
@@ -473,27 +598,38 @@ func (modal *SettingsModal) drawGeneralPage(
 
 	// Section 3: Shell e sessões
 	y = drawSettingsSectionHeader(titleFont, bodyFont, baseX, y, "Shell e sessões", "Comportamento de inicialização e área de transferência no Linux.")
-	card3 := rl.NewRectangle(baseX, y, innerW, rowH*5)
+	card3 := rl.NewRectangle(baseX, y, innerW, rowH*7)
 	drawSettingsCardBg(card3)
 
 	// Row 3.1: Shell padrão
 	rY = card3.Y
 	drawSettingsRowText(bodyFont, baseX+18, rY, rowH, "Shell padrão", "Binário executado ao abrir uma nova sessão local.")
-	shellLabel := cfg.Shell
-	if shellLabel == "" {
-		shellLabel = "$SHELL"
-	}
 	shellRect := rl.NewRectangle(themeRight-210, rY+15, 210, 28)
-	rl.DrawRectangleRounded(shellRect, roundnessForRadius(shellRect, 6), 6, Theme.Surface)
-	rl.DrawRectangleRoundedLinesEx(shellRect, roundnessForRadius(shellRect, 6), 6, 1, Theme.OutlineVariant)
-	shSz := rl.MeasureTextEx(monoFont, truncateLabel(shellLabel, 24), TypeMonoSm, 0)
-	rl.DrawTextEx(monoFont, truncateLabel(shellLabel, 24), rl.NewVector2(shellRect.X+12, shellRect.Y+(shellRect.Height-shSz.Y)/2), TypeMonoSm, 0, Theme.OnChromeFrame)
+	shellFocused := modal.EditingField == "shell"
+	shellDisplay := cfg.Shell
+	if shellFocused {
+		shellDisplay = modal.ShellInput
+	}
+	DrawInputBox(monoFont, shellRect, shellDisplay, "$SHELL", shellFocused, false)
+	if rl.IsMouseButtonPressed(rl.MouseLeftButton) {
+		if rl.CheckCollisionPointRec(mouse, shellRect) {
+			if !shellFocused {
+				modal.EditingField = "shell"
+				modal.ShellInput = cfg.Shell
+			}
+		} else if shellFocused {
+			val := strings.TrimSpace(modal.ShellInput)
+			action.SetShell = &val
+			action.ShellChanged = true
+			modal.EditingField = ""
+		}
+	}
 
 	// Row 3.2: Herdar diretório da sessão ativa
 	rY += rowH
 	rl.DrawLineEx(rl.NewVector2(baseX, rY), rl.NewVector2(baseX+innerW, rY), 1, Theme.OutlineVariant)
 	drawSettingsRowText(bodyFont, baseX+18, rY, rowH, "Herdar diretório da sessão ativa", "Abre novas sessões na mesma pasta da sessão atual (agrupa automaticamente por diretório).")
-	if drawToggleSwitch(rl.NewRectangle(themeRight-40, rY+19, 40, 20), cfg.IsInheritWorkingDir(), mouse) {
+	if modal.drawToggleSwitch("inherit_cwd", rl.NewRectangle(themeRight-40, rY+19, 40, 20), cfg.IsInheritWorkingDir(), mouse) {
 		v := !cfg.IsInheritWorkingDir()
 		cfg.InheritWorkingDir = &v
 		action.ConfigChanged = true
@@ -503,7 +639,7 @@ func (modal *SettingsModal) drawGeneralPage(
 	rY += rowH
 	rl.DrawLineEx(rl.NewVector2(baseX, rY), rl.NewVector2(baseX+innerW, rY), 1, Theme.OutlineVariant)
 	drawSettingsRowText(bodyFont, baseX+18, rY, rowH, "Copiar ao selecionar texto", "Envia seleções com o mouse diretamente para o clipboard Wayland/X11.")
-	if drawToggleSwitch(rl.NewRectangle(themeRight-40, rY+19, 40, 20), cfg.IsCopyOnSelect(), mouse) {
+	if modal.drawToggleSwitch("copy_on_select", rl.NewRectangle(themeRight-40, rY+19, 40, 20), cfg.IsCopyOnSelect(), mouse) {
 		v := !cfg.IsCopyOnSelect()
 		cfg.CopyOnSelect = &v
 		action.ConfigChanged = true
@@ -513,7 +649,7 @@ func (modal *SettingsModal) drawGeneralPage(
 	rY += rowH
 	rl.DrawLineEx(rl.NewVector2(baseX, rY), rl.NewVector2(baseX+innerW, rY), 1, Theme.OutlineVariant)
 	drawSettingsRowText(bodyFont, baseX+18, rY, rowH, "Confirmar ao fechar sessão", "Pede confirmação antes de encerrar uma sessão ativa.")
-	if drawToggleSwitch(rl.NewRectangle(themeRight-40, rY+19, 40, 20), cfg.ConfirmClose, mouse) {
+	if modal.drawToggleSwitch("confirm_close", rl.NewRectangle(themeRight-40, rY+19, 40, 20), cfg.ConfirmClose, mouse) {
 		cfg.ConfirmClose = !cfg.ConfirmClose
 		action.ConfigChanged = true
 	}
@@ -522,9 +658,29 @@ func (modal *SettingsModal) drawGeneralPage(
 	rY += rowH
 	rl.DrawLineEx(rl.NewVector2(baseX, rY), rl.NewVector2(baseX+innerW, rY), 1, Theme.OutlineVariant)
 	drawSettingsRowText(bodyFont, baseX+18, rY, rowH, "Notificações desktop", "Envia alertas do sistema quando comandos longos terminam em segundo plano.")
-	if drawToggleSwitch(rl.NewRectangle(themeRight-40, rY+19, 40, 20), cfg.IsDesktopNotifications(), mouse) {
+	if modal.drawToggleSwitch("desktop_notif", rl.NewRectangle(themeRight-40, rY+19, 40, 20), cfg.IsDesktopNotifications(), mouse) {
 		v := !cfg.IsDesktopNotifications()
 		cfg.DesktopNotifications = &v
+		action.ConfigChanged = true
+	}
+
+	// Row 3.5: Cofre de senhas
+	rY += rowH
+	rl.DrawLineEx(rl.NewVector2(baseX, rY), rl.NewVector2(baseX+innerW, rY), 1, Theme.OutlineVariant)
+	drawSettingsRowText(bodyFont, baseX+18, rY, rowH, "Cofre de senhas", "Exibe o atalho do cofre na barra lateral e permite armazenar senhas.")
+	if modal.drawToggleSwitch("vault_enabled", rl.NewRectangle(themeRight-40, rY+19, 40, 20), cfg.IsVaultEnabled(), mouse) {
+		v := !cfg.IsVaultEnabled()
+		cfg.VaultEnabled = &v
+		action.ConfigChanged = true
+	}
+
+	// Row 3.6: Agrupar sessões por diretório
+	rY += rowH
+	rl.DrawLineEx(rl.NewVector2(baseX, rY), rl.NewVector2(baseX+innerW, rY), 1, Theme.OutlineVariant)
+	drawSettingsRowText(bodyFont, baseX+18, rY, rowH, "Agrupar sessões por diretório", "Agrupa automaticamente sessões abertas na mesma pasta.")
+	if modal.drawToggleSwitch("auto_group_by_dir", rl.NewRectangle(themeRight-40, rY+19, 40, 20), cfg.IsAutoGroupByDir(), mouse) {
+		v := !cfg.IsAutoGroupByDir()
+		cfg.AutoGroupByDir = &v
 		action.ConfigChanged = true
 	}
 
@@ -548,8 +704,8 @@ func (modal *SettingsModal) drawAppearanceTab(font rl.Font, area rl.Rectangle, y
 
 	// Session UI
 	rl.DrawTextEx(font, "Layout de sessões:", rl.NewVector2(x, y+6), 14, 0, Theme.TextMuted)
-	modes := [3]struct{ id, label string }{{"sidebar", "Sidebar"}, {"topbar", "Topbar"}, {"none", "Oculto"}}
-	bx := x + w - 256
+	modes := [2]struct{ id, label string }{{"sidebar", "Sidebar"}, {"none", "Oculto"}}
+	bx := x + w - 168
 	for _, m := range modes {
 		if drawOptionButton(font, rl.NewRectangle(bx, y, 80, 28), m.label, cfg.SessionUI == m.id, mouse) {
 			action.SetSessionUI = m.id

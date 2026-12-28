@@ -52,6 +52,7 @@ type shaderPass struct {
 	mouseLoc      int32
 	opacityLoc    int32
 	passwordLoc   int32
+	usesTime      bool
 	customParams  []boundParam
 }
 
@@ -198,7 +199,8 @@ func (pipeline *Pipeline) loadShaderPass(fsPath string) (shaderPass, error) {
 		return shaderPass{}, fmt.Errorf("erro ao ler %s", filepath.Base(fsPath))
 	}
 
-	compiled, meta := PrepareFragmentShader(fsPath, string(rawBytes))
+	rawSrc := string(rawBytes)
+	compiled, meta := PrepareFragmentShader(fsPath, rawSrc)
 	shader := rl.LoadShaderFromMemory("", compiled)
 	if !rl.IsShaderValid(shader) {
 		return shaderPass{}, fmt.Errorf("erro de compilação em %s", filepath.Base(fsPath))
@@ -208,18 +210,19 @@ func (pipeline *Pipeline) loadShaderPass(fsPath string) (shaderPass, error) {
 	customParams := bindCustomParams(shader, resolved)
 
 	return shaderPass{
-		path:          fsPath,
-		modTime:       info.ModTime(),
-		meta:          meta,
-		shader:        shader,
-		timeLoc:       rl.GetShaderLocation(shader, "u_time"),
-		resLoc:        rl.GetShaderLocation(shader, "u_resolution"),
-		cursorLoc:     rl.GetShaderLocation(shader, "u_cursor"),
-		prevCursorLoc: rl.GetShaderLocation(shader, "u_prev_cursor"),
-		cursorTimeLoc: rl.GetShaderLocation(shader, "u_cursor_time"),
-		mouseLoc:      rl.GetShaderLocation(shader, "u_mouse"),
-		opacityLoc:    rl.GetShaderLocation(shader, "u_opacity"),
-		passwordLoc:   rl.GetShaderLocation(shader, "u_password_mode"),
+		path:             fsPath,
+		modTime:          info.ModTime(),
+		meta:             meta,
+		shader:           shader,
+		timeLoc:          rl.GetShaderLocation(shader, "u_time"),
+		resLoc:           rl.GetShaderLocation(shader, "u_resolution"),
+		cursorLoc:        rl.GetShaderLocation(shader, "u_cursor"),
+		prevCursorLoc:    rl.GetShaderLocation(shader, "u_prev_cursor"),
+		cursorTimeLoc:    rl.GetShaderLocation(shader, "u_cursor_time"),
+		mouseLoc:         rl.GetShaderLocation(shader, "u_mouse"),
+		opacityLoc:       rl.GetShaderLocation(shader, "u_opacity"),
+		passwordLoc:      rl.GetShaderLocation(shader, "u_password_mode"),
+		usesTime:      strings.Contains(rawSrc, "u_time") || strings.Contains(rawSrc, "iTime"),
 		customParams:  customParams,
 	}, nil
 }
@@ -389,6 +392,37 @@ func (pipeline *Pipeline) RenderTerminalPanes(areaBounds rl.Rectangle, panes []P
 	pipeline.SyncShaders(areaBounds, uniforms)
 }
 
+func (pipeline *Pipeline) needsAnimationRedraw(now float32, uniforms FrameUniforms) bool {
+	for i := range pipeline.passes {
+		pass := &pipeline.passes[i]
+		switch pass.meta.AnimateMode {
+		case AnimateNever:
+			continue
+		case AnimateAlways:
+			return true
+		case AnimateCursor:
+			dur := pass.meta.AnimateDuration
+			if dur <= 0 {
+				dur = 0.5
+			}
+			if uniforms.Cursor.Width > 0 && uniforms.Cursor.Height > 0 &&
+				now >= uniforms.CursorMoveTime &&
+				(now-uniforms.CursorMoveTime) < dur {
+				return true
+			}
+		case AnimatePassword:
+			if uniforms.PasswordMode > 0.5 {
+				return true
+			}
+		default: // AnimateAuto
+			if pass.usesTime {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // SyncShaders atualiza os uniforms dinâmicos e ativa (ou limpa) a cadeia de shaders
 // atual na libflange mesmo quando os panes do terminal não estão sendo renderizados
 // (ex.: enquanto a tela de Configurações está aberta).
@@ -410,6 +444,9 @@ func (pipeline *Pipeline) SyncShaders(areaBounds rl.Rectangle, uniforms FrameUni
 		chain[i] = pass.shader
 	}
 	rl.SetShaderChain(chain)
+	if pipeline.needsAnimationRedraw(timeVal[0], uniforms) {
+		rl.RequestRedraw()
+	}
 }
 
 func (pipeline *Pipeline) applyUniforms(pass *shaderPass, timeVal, resolution, cursor, prevCursor, cursorTime, mouse, opacity, passwordMode []float32) {

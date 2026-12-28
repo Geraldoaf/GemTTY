@@ -40,6 +40,9 @@ func ResolveGroupKey(item SessionItem, autoDirCounts map[string]int) string {
 	if item.CustomGroupID != "" {
 		return item.CustomGroupID
 	}
+	if item.Ungrouped {
+		return ""
+	}
 	normDir := normalizeWorkingDir(item.WorkingDir)
 	if normDir != "" && autoDirCounts[normDir] >= 2 {
 		return "dir:" + normDir
@@ -50,7 +53,7 @@ func ResolveGroupKey(item SessionItem, autoDirCounts map[string]int) string {
 func CountAutoDirs(items []SessionItem) map[string]int {
 	counts := make(map[string]int, len(items))
 	for _, item := range items {
-		if item.CustomGroupID != "" {
+		if item.CustomGroupID != "" || item.Ungrouped {
 			continue
 		}
 		normDir := normalizeWorkingDir(item.WorkingDir)
