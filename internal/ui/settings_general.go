@@ -23,7 +23,7 @@ func (modal *SettingsModal) drawGeneralPage(
 
 	// Section 1: Aparência e barra
 	y = drawSettingsSectionHeader(titleFont, bodyFont, baseX, y, "Aparência e barra", "Escolha como as sessões são exibidas e as cores do buffer do terminal.")
-	card1 := rl.NewRectangle(baseX, y, innerW, rowH*9)
+	card1 := rl.NewRectangle(baseX, y, innerW, rowH*11)
 	drawSettingsCardBg(card1)
 
 	// Row 1.1: Posição da barra lateral
@@ -57,7 +57,39 @@ func (modal *SettingsModal) drawGeneralPage(
 		}
 	}
 
-	// Row 1.2: Tema do terminal
+	// Row 1.2: Comportamento da barra lateral
+	rY += rowH
+	rl.DrawLineEx(rl.NewVector2(baseX, rY), rl.NewVector2(baseX+innerW, rY), 1, Theme.OutlineVariant)
+	drawSettingsRowText(bodyFont, baseX+18, rY, rowH, "Comportamento da barra lateral", "Mantém a barra sempre travada ou oculta dinamicamente ao afastar o mouse.")
+	modeSeg := rl.NewRectangle(baseX+innerW-196, rY+15, 178, 28)
+	rl.DrawRectangleRounded(modeSeg, 1.0, 12, WithUIOpacity(Theme.Surface))
+	rl.DrawRectangleRoundedLinesEx(modeSeg, 1.0, 12, 1, Theme.OutlineVariant)
+	sidebarModes := [2]struct{ id, label string }{
+		{"pinned", "Travada"},
+		{"auto-hide", "Dinâmica"},
+	}
+	mSegW := (modeSeg.Width - 6) / 2
+	for i, opt := range sidebarModes {
+		sr := rl.NewRectangle(modeSeg.X+3+float32(i)*mSegW, modeSeg.Y+3, mSegW, modeSeg.Height-6)
+		active := config.NormalizeSidebarDefaultState(cfg.SidebarDefaultState) == opt.id
+		hovered := rl.CheckCollisionPointRec(mouse, sr)
+		tc := Theme.OnChromeMuted
+		if active {
+			rl.DrawRectangleRounded(sr, 1.0, 10, WithUIOpacity(Theme.ChromeActive))
+			tc = Theme.OnChromeActive
+		} else if hovered {
+			rl.DrawRectangleRounded(sr, 1.0, 10, WithUIOpacity(Theme.ChromeHover))
+			tc = Theme.OnChromeFrame
+		}
+		sz := rl.MeasureTextEx(labelFont, opt.label, TypeLabelSm, 0)
+		rl.DrawTextEx(labelFont, opt.label, rl.NewVector2(sr.X+(sr.Width-sz.X)/2, sr.Y+(sr.Height-sz.Y)/2), TypeLabelSm, 0, tc)
+		if !active && hovered && rl.IsMouseButtonPressed(rl.MouseLeftButton) {
+			cfg.SidebarDefaultState = opt.id
+			action.ConfigChanged = true
+		}
+	}
+
+	// Row 1.3: Tema do terminal
 	rY += rowH
 	rl.DrawLineEx(rl.NewVector2(baseX, rY), rl.NewVector2(baseX+innerW, rY), 1, Theme.OutlineVariant)
 	drawSettingsRowText(bodyFont, baseX+18, rY, rowH, "Tema do terminal", "Paleta de cores aplicada exclusivamente ao buffer do shell.")
@@ -249,6 +281,41 @@ func (modal *SettingsModal) drawGeneralPage(
 		v := config.ClampCornerRadius(curWinRadius - 2)
 		cfg.WindowCornerRadius = &v
 		action.ConfigChanged = true
+	}
+
+	// Row 1.10: Placa de vídeo (GPU)
+	rY += rowH
+	rl.DrawLineEx(rl.NewVector2(baseX, rY), rl.NewVector2(baseX+innerW, rY), 1, Theme.OutlineVariant)
+	drawSettingsRowText(bodyFont, baseX+18, rY, rowH, "Placa de vídeo (GPU)", "Escolhe qual GPU Vulkan usar na inicialização (reinicie para aplicar).")
+	gpuSeg := rl.NewRectangle(baseX+innerW-196, rY+15, 178, 28)
+	rl.DrawRectangleRounded(gpuSeg, 1.0, 12, WithUIOpacity(Theme.Surface))
+	rl.DrawRectangleRoundedLinesEx(gpuSeg, 1.0, 12, 1, Theme.OutlineVariant)
+	gpuOpts := [2]struct {
+		discrete bool
+		label    string
+	}{
+		{false, "Integrada"},
+		{true, "Dedicada"},
+	}
+	gSegW := (gpuSeg.Width - 6) / 2
+	for i, opt := range gpuOpts {
+		sr := rl.NewRectangle(gpuSeg.X+3+float32(i)*gSegW, gpuSeg.Y+3, gSegW, gpuSeg.Height-6)
+		active := cfg.PreferDiscreteGPU == opt.discrete
+		hovered := rl.CheckCollisionPointRec(mouse, sr)
+		tc := Theme.OnChromeMuted
+		if active {
+			rl.DrawRectangleRounded(sr, 1.0, 10, WithUIOpacity(Theme.ChromeActive))
+			tc = Theme.OnChromeActive
+		} else if hovered {
+			rl.DrawRectangleRounded(sr, 1.0, 10, WithUIOpacity(Theme.ChromeHover))
+			tc = Theme.OnChromeFrame
+		}
+		sz := rl.MeasureTextEx(labelFont, opt.label, TypeLabelSm, 0)
+		rl.DrawTextEx(labelFont, opt.label, rl.NewVector2(sr.X+(sr.Width-sz.X)/2, sr.Y+(sr.Height-sz.Y)/2), TypeLabelSm, 0, tc)
+		if !active && hovered && rl.IsMouseButtonPressed(rl.MouseLeftButton) {
+			cfg.PreferDiscreteGPU = opt.discrete
+			action.ConfigChanged = true
+		}
 	}
 
 	y = card1.Y + card1.Height + 28

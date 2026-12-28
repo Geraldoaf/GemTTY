@@ -137,12 +137,13 @@ func InitWindow(width, height int32, title string) {
 	g.firstFrame = true
 
 	cfg := flange.Config{
-		Title:       title,
-		Width:       uint32(width),
-		Height:      uint32(height),
-		MaxFPS:      uint32(g.targetFPS),
-		Transparent: (g.cfgFlags & FlagWindowTransparent) != 0,
-		Borderless:  (g.cfgFlags & FlagWindowUndecorated) != 0,
+		Title:             title,
+		Width:             uint32(width),
+		Height:            uint32(height),
+		MaxFPS:            uint32(g.targetFPS),
+		Transparent:       (g.cfgFlags & FlagWindowTransparent) != 0,
+		Borderless:        (g.cfgFlags & FlagWindowUndecorated) != 0,
+		PreferDiscreteGPU: (g.cfgFlags & FlagPreferDiscreteGPU) != 0,
 	}
 	ctx, err := flange.Create(cfg)
 	if err != nil {

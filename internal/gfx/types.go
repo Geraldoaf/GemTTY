@@ -74,6 +74,7 @@ const (
 	FlagWindowResizable   uint32 = 1 << 0
 	FlagWindowTransparent uint32 = 1 << 1
 	FlagWindowUndecorated uint32 = 1 << 2
+	FlagPreferDiscreteGPU uint32 = 1 << 3
 )
 
 // Blend mode constants (compatibility).

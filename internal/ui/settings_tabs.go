@@ -399,114 +399,295 @@ func (modal *SettingsModal) drawShadersTab(font rl.Font, area rl.Rectangle, y fl
 	return y - startY
 }
 
-func (modal *SettingsModal) drawKeybindsEnvTab(font rl.Font, area rl.Rectangle, y float32, cfg *config.Config, mouse rl.Vector2, action *SettingsAction) float32 {
-	startY := y
-	x := area.X + 8
-	w := area.Width - 16
+type keybindMeta struct {
+	key   string
+	title string
+	desc  string
+}
 
-	rl.DrawTextEx(font, "Atalhos de teclado:", rl.NewVector2(x, y+4), 14, 0, Theme.TextPrimary)
-	if drawOptionButton(font, rl.NewRectangle(x+w-140, y, 140, 26), "Restaurar Padroes", false, mouse) {
+var keybindCatalog = []keybindMeta{
+	{"new_tab", "Nova sessão", "Abre uma nova sessão de terminal."},
+	{"close_pane", "Fechar painel", "Encerra o painel ou sessão em foco."},
+	{"split_vertical", "Dividir verticalmente", "Divide o painel ativo lado a lado."},
+	{"split_horiz", "Dividir horizontalmente", "Divide o painel ativo acima e abaixo."},
+	{"copy", "Copiar seleção", "Copia o texto selecionado para a área de transferência."},
+	{"paste", "Colar", "Cola o conteúdo da área de transferência no terminal."},
+	{"find", "Buscar no terminal", "Abre a barra de busca no histórico da sessão."},
+	{"prompt_prev", "Prompt anterior", "Salta para o comando anterior no histórico."},
+	{"prompt_next", "Próximo prompt", "Salta para o próximo comando no histórico."},
+	{"toggle_sidebar", "Alternar barra lateral", "Mostra ou oculta a barra lateral de sessões."},
+	{"toggle_shaders", "Alternar shaders", "Ativa ou desativa os efeitos de shader."},
+	{"settings", "Configurações", "Abre ou fecha o painel de configurações."},
+}
+
+func splitKeyCombo(combo string) []string {
+	combo = strings.TrimSpace(combo)
+	if combo == "" {
+		return nil
+	}
+	parts := strings.Split(combo, "+")
+	tokens := make([]string, 0, len(parts))
+	for _, p := range parts {
+		t := strings.TrimSpace(p)
+		if t != "" {
+			tokens = append(tokens, t)
+		}
+	}
+	if len(tokens) == 0 {
+		return []string{combo}
+	}
+	return tokens
+}
+
+func drawKeycapsRight(monoFont rl.Font, rightX, rowY, rowH float32, combo string) {
+	tokens := splitKeyCombo(combo)
+	if len(tokens) == 0 {
+		return
+	}
+	const capH = float32(24)
+	const capPadX = float32(8)
+	const sepGap = float32(5)
+	capY := rowY + (rowH-capH)*0.5
+
+	plusSz := rl.MeasureTextEx(monoFont, "+", TypeMonoSm, 0)
+	curX := rightX
+	for i := len(tokens) - 1; i >= 0; i-- {
+		tok := tokens[i]
+		tSz := rl.MeasureTextEx(monoFont, tok, TypeMonoSm, 0)
+		capW := tSz.X + capPadX*2
+		if capW < 24 {
+			capW = 24
+		}
+		capRect := rl.NewRectangle(curX-capW, capY, capW, capH)
+		r := roundnessForRadius(capRect, 6)
+		rl.DrawRectangleRounded(capRect, r, 6, WithUIOpacity(Theme.SurfaceContainerHigh))
+		rl.DrawRectangleRoundedLinesEx(capRect, r, 6, 1, Theme.OutlineVariant)
+		rl.DrawTextEx(
+			monoFont,
+			tok,
+			rl.NewVector2(capRect.X+(capRect.Width-tSz.X)*0.5, capRect.Y+(capRect.Height-tSz.Y)*0.5),
+			TypeMonoSm,
+			0,
+			Theme.OnChromeFrame,
+		)
+		curX = capRect.X
+		if i > 0 {
+			curX -= sepGap + plusSz.X
+			rl.DrawTextEx(
+				monoFont,
+				"+",
+				rl.NewVector2(curX, capY+(capH-plusSz.Y)*0.5),
+				TypeMonoSm,
+				0,
+				Theme.OnChromeMuted,
+			)
+			curX -= sepGap
+		}
+	}
+}
+
+func (modal *SettingsModal) drawKeybindsEnvTab(
+	titleFont, bodyFont, labelFont, monoFont rl.Font,
+	baseX, innerW, startY float32,
+	cfg *config.Config,
+	mouse rl.Vector2,
+	action *SettingsAction,
+) float32 {
+	y := startY
+	const rowH = float32(54)
+
+	// Section 1: Atalhos de teclado
+	headerY := y
+	y = drawSettingsSectionHeader(titleFont, bodyFont, baseX, y, "Atalhos de teclado", "Combinações de teclas para navegação, divisão de painéis e ações rápidas.")
+	resetRect := rl.NewRectangle(baseX+innerW-152, headerY+4, 152, 28)
+	if drawOptionButton(labelFont, resetRect, "Restaurar padrões", false, mouse) {
 		action.ResetKeybinds = true
 	}
-	y += 34
 
 	merged := config.DefaultKeybindings()
 	for k, v := range cfg.Keybindings {
 		merged[k] = v
 	}
-	keys := make([]string, 0, len(merged))
-	for k := range merged {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
-		rl.DrawTextEx(font, k, rl.NewVector2(x+8, y), 13, 0, Theme.TextMuted)
-		rl.DrawTextEx(font, merged[k], rl.NewVector2(x+w-190, y), 13, 0, Theme.TextPrimary)
-		y += 22
-	}
 
-	y += 14
-	rl.DrawTextEx(font, "Variaveis de ambiente (env):", rl.NewVector2(x, y), 14, 0, Theme.TextPrimary)
-	y += 24
+	metaMap := make(map[string]keybindMeta, len(keybindCatalog))
+	orderedKeys := make([]string, 0, len(merged))
+	seen := make(map[string]bool, len(merged))
+	for _, m := range keybindCatalog {
+		metaMap[m.key] = m
+		if _, ok := merged[m.key]; ok {
+			orderedKeys = append(orderedKeys, m.key)
+			seen[m.key] = true
+		}
+	}
+	var extraKeys []string
+	for k := range merged {
+		if !seen[k] {
+			extraKeys = append(extraKeys, k)
+		}
+	}
+	sort.Strings(extraKeys)
+	orderedKeys = append(orderedKeys, extraKeys...)
+
+	card1 := rl.NewRectangle(baseX, y, innerW, rowH*float32(len(orderedKeys)))
+	drawSettingsCardBg(card1)
+
+	rightX := baseX + innerW - 18
+	for i, k := range orderedKeys {
+		rY := card1.Y + float32(i)*rowH
+		if i > 0 {
+			rl.DrawLineEx(rl.NewVector2(baseX, rY), rl.NewVector2(baseX+innerW, rY), 1, Theme.OutlineVariant)
+		}
+		if m, ok := metaMap[k]; ok {
+			drawSettingsRowText(bodyFont, baseX+18, rY, rowH, m.title, m.desc)
+		} else {
+			drawSettingsRowText(bodyFont, baseX+18, rY, rowH, k, "Atalho personalizado em config.json.")
+		}
+		drawKeycapsRight(monoFont, rightX, rY, rowH, merged[k])
+	}
+	y = card1.Y + card1.Height + 26
+
+	// Section 2: Variáveis de ambiente
+	y = drawSettingsSectionHeader(titleFont, bodyFont, baseX, y, "Variáveis de ambiente", "Variáveis extras injetadas em novas sessões via config.json.")
 	if len(cfg.Env) == 0 {
-		rl.DrawTextEx(font, "Nenhuma variavel customizada em config.json.", rl.NewVector2(x+8, y), 13, 0, Theme.TextMuted)
-		y += 22
+		const emptyH = float32(52)
+		card2 := rl.NewRectangle(baseX, y, innerW, emptyH)
+		drawSettingsCardBg(card2)
+		emptyMsg := "Nenhuma variável customizada em config.json."
+		eSz := rl.MeasureTextEx(bodyFont, emptyMsg, TypeBodySm, 0)
+		rl.DrawTextEx(bodyFont, emptyMsg, rl.NewVector2(baseX+18, card2.Y+(emptyH-eSz.Y)*0.5), TypeBodySm, 0, Theme.OnChromeMuted)
+		y = card2.Y + card2.Height
 	} else {
+		const envRowH = float32(46)
 		envKeys := make([]string, 0, len(cfg.Env))
 		for k := range cfg.Env {
 			envKeys = append(envKeys, k)
 		}
 		sort.Strings(envKeys)
-		for _, k := range envKeys {
-			rl.DrawTextEx(font, fmt.Sprintf("%s=%s", k, truncateLabel(cfg.Env[k], 42)), rl.NewVector2(x+8, y), 13, 0, Theme.TextPrimary)
-			y += 22
+		card2 := rl.NewRectangle(baseX, y, innerW, envRowH*float32(len(envKeys)))
+		drawSettingsCardBg(card2)
+		for i, k := range envKeys {
+			rY := card2.Y + float32(i)*envRowH
+			if i > 0 {
+				rl.DrawLineEx(rl.NewVector2(baseX, rY), rl.NewVector2(baseX+innerW, rY), 1, Theme.OutlineVariant)
+			}
+			kSz := rl.MeasureTextEx(monoFont, k, TypeMonoSm, 0)
+			rl.DrawTextEx(monoFont, k, rl.NewVector2(baseX+18, rY+(envRowH-kSz.Y)*0.5), TypeMonoSm, 0, Theme.OnChromeFrame)
+
+			val := truncateLabel(cfg.Env[k], 42)
+			vSz := rl.MeasureTextEx(monoFont, val, TypeMonoSm, 0)
+			pillW := vSz.X + 18
+			if pillW > innerW*0.55 {
+				pillW = innerW * 0.55
+			}
+			pill := rl.NewRectangle(rightX-pillW, rY+(envRowH-26)*0.5, pillW, 26)
+			pr := roundnessForRadius(pill, 6)
+			rl.DrawRectangleRounded(pill, pr, 6, WithUIOpacity(Theme.SurfaceContainerHigh))
+			rl.DrawRectangleRoundedLinesEx(pill, pr, 6, 1, Theme.OutlineVariant)
+			rl.DrawTextEx(monoFont, val, rl.NewVector2(pill.X+(pill.Width-vSz.X)*0.5, pill.Y+(pill.Height-vSz.Y)*0.5), TypeMonoSm, 0, Theme.OnChromeMuted)
 		}
+		y = card2.Y + card2.Height
 	}
 	return y - startY
 }
 
-func (modal *SettingsModal) drawColorsTab(font rl.Font, boxRect rl.Rectangle, themeName string, mouse rl.Vector2, action *SettingsAction) {
-	pad := float32(24)
-	y := boxRect.Y + 90
-	rl.DrawTextEx(font, "Tema: "+themeName, rl.NewVector2(boxRect.X+pad, y+6), 14, 0, Theme.TextPrimary)
-	if drawOptionButton(font, rl.NewRectangle(boxRect.X+boxRect.Width-pad-150, y, 70, 28), "< Ant", false, mouse) {
-		action.ThemeStep = -1
-		modal.EditingField = ""
-	}
-	if drawOptionButton(font, rl.NewRectangle(boxRect.X+boxRect.Width-pad-70, y, 70, 28), "Prox >", false, mouse) {
-		action.ThemeStep = 1
-		modal.EditingField = ""
-	}
+func (modal *SettingsModal) drawColorsTab(
+	titleFont, bodyFont, labelFont, monoFont rl.Font,
+	baseX, innerW, startY float32,
+	themeName string,
+	mouse rl.Vector2,
+	action *SettingsAction,
+) float32 {
+	y := startY
+	const rowH = float32(54)
+	rightX := baseX + innerW - 18
+
+	// Section 1: Tema e cores principais
+	y = drawSettingsSectionHeader(titleFont, bodyFont, baseX, y, "Tema e cores principais", "Personalize a paleta ativa ou alterne entre os temas disponíveis.")
 
 	ov := CurrentColorOverrides()
 	fields := []struct {
 		id    string
-		label string
+		title string
+		desc  string
 		hex   string
 	}{
-		{"bg", "Fundo", ov.Background},
-		{"fg", "Texto", ov.Foreground},
-		{"sidebar", "Sidebar", ov.Sidebar},
-		{"accent", "Destaque", ov.Accent},
-		{"cursor", "Cursor", ov.Cursor},
+		{"bg", "Fundo", "Cor de fundo principal do buffer do terminal.", ov.Background},
+		{"fg", "Texto", "Cor padrão dos caracteres no terminal.", ov.Foreground},
+		{"sidebar", "Barra lateral", "Fundo da moldura e da barra lateral.", ov.Sidebar},
+		{"accent", "Destaque", "Cor de ênfase usada em seleções e controles ativos.", ov.Accent},
+		{"cursor", "Cursor", "Cor do cursor ativo no shell.", ov.Cursor},
 	}
 
-	y += 40
+	card1 := rl.NewRectangle(baseX, y, innerW, rowH*float32(1+len(fields)))
+	drawSettingsCardBg(card1)
+
+	// Row 1.1: Tema ativo
+	rY := card1.Y
+	drawSettingsRowText(bodyFont, baseX+18, rY, rowH, "Tema ativo", "Paleta base carregada antes das customizações.")
+	if drawOptionButton(labelFont, rl.NewRectangle(rightX-32, rY+13, 32, 28), ">", false, mouse) {
+		action.ThemeStep = 1
+		modal.EditingField = ""
+	}
+	themePill := rl.NewRectangle(rightX-162, rY+13, 124, 28)
+	tPr := roundnessForRadius(themePill, 6)
+	rl.DrawRectangleRounded(themePill, tPr, 6, WithUIOpacity(Theme.SurfaceContainerHigh))
+	rl.DrawRectangleRoundedLinesEx(themePill, tPr, 6, 1, Theme.OutlineVariant)
+	tSz := rl.MeasureTextEx(monoFont, themeName, TypeMonoSm, 0)
+	rl.DrawTextEx(monoFont, themeName, rl.NewVector2(themePill.X+(themePill.Width-tSz.X)*0.5, themePill.Y+(themePill.Height-tSz.Y)*0.5), TypeMonoSm, 0, Theme.OnChromeFrame)
+	if drawOptionButton(labelFont, rl.NewRectangle(rightX-200, rY+13, 32, 28), "<", false, mouse) {
+		action.ThemeStep = -1
+		modal.EditingField = ""
+	}
+
+	// Rows 1.2–1.6: Core color overrides
 	for _, f := range fields {
-		rl.DrawTextEx(font, f.label, rl.NewVector2(boxRect.X+pad, y+6), 13, 0, Theme.TextMuted)
-		sw := rl.NewRectangle(boxRect.X+130, y+2, 24, 24)
+		rY += rowH
+		rl.DrawLineEx(rl.NewVector2(baseX, rY), rl.NewVector2(baseX+innerW, rY), 1, Theme.OutlineVariant)
+		drawSettingsRowText(bodyFont, baseX+18, rY, rowH, f.title, f.desc)
+
+		inp := rl.NewRectangle(rightX-116, rY+13, 116, 28)
+		sw := rl.NewRectangle(inp.X-34, rY+15, 24, 24)
+		swR := roundnessForRadius(sw, 6)
 		if c, ok := ParseHexColor(f.hex); ok {
-			rl.DrawRectangleRounded(sw, 0.3, 4, c)
-			rl.DrawRectangleRoundedLinesEx(sw, 0.3, 4, 1, Theme.BorderSubtle)
+			rl.DrawRectangleRounded(sw, swR, 6, c)
 		}
-		inp := rl.NewRectangle(boxRect.X+164, y, 120, 28)
+		rl.DrawRectangleRoundedLinesEx(sw, swR, 6, 1, Theme.OutlineVariant)
+
 		focused := modal.EditingField == f.id
 		val := f.hex
 		if focused {
 			val = modal.HexInput
 		}
-		DrawInputBox(font, inp, val, "#RRGGBB", focused, false)
+		DrawInputBox(monoFont, inp, val, "#RRGGBB", focused, false)
 		if rl.IsMouseButtonPressed(rl.MouseLeftButton) && (rl.CheckCollisionPointRec(mouse, inp) || rl.CheckCollisionPointRec(mouse, sw)) {
 			modal.EditingField = f.id
 			modal.HexInput = f.hex
 		}
-		y += 34
 	}
+	y = card1.Y + card1.Height + 26
 
-	y += 6
-	rl.DrawTextEx(font, "Paleta ANSI (0-15):", rl.NewVector2(boxRect.X+pad, y), 13, 0, Theme.TextMuted)
-	y += 20
+	// Section 2: Paleta ANSI (0–15)
+	y = drawSettingsSectionHeader(titleFont, bodyFont, baseX, y, "Paleta ANSI (0–15)", "Selecione uma cor da paleta para ajustar seu código hexadecimal.")
+	const ansiCardH = float32(96)
+	card2 := rl.NewRectangle(baseX, y, innerW, ansiCardH)
+	drawSettingsCardBg(card2)
+
+	const swW = float32(32)
+	const swH = float32(24)
+	const swGap = float32(8)
+	gridY := card2.Y + (ansiCardH-(swH*2+swGap))*0.5
 	for i := 0; i < 16; i++ {
 		col := i % 8
 		row := i / 8
-		sw := rl.NewRectangle(boxRect.X+pad+float32(col)*28, y+float32(row)*26, 22, 20)
+		sw := rl.NewRectangle(baseX+18+float32(col)*(swW+swGap), gridY+float32(row)*(swH+swGap), swW, swH)
+		sr := roundnessForRadius(sw, 6)
 		if c, ok := ParseHexColor(ov.ANSI[i]); ok {
-			rl.DrawRectangleRounded(sw, 0.25, 4, c)
+			rl.DrawRectangleRounded(sw, sr, 6, c)
 		}
 		if modal.SelectedANSI == i {
-			rl.DrawRectangleRoundedLinesEx(sw, 0.25, 4, 1.5, Theme.Accent)
+			rl.DrawRectangleRoundedLinesEx(sw, sr, 6, 2, Theme.Primary)
 		} else {
-			rl.DrawRectangleRoundedLinesEx(sw, 0.25, 4, 1, Theme.BorderSubtle)
+			rl.DrawRectangleRoundedLinesEx(sw, sr, 6, 1, Theme.OutlineVariant)
 		}
 		if rl.IsMouseButtonPressed(rl.MouseLeftButton) && rl.CheckCollisionPointRec(mouse, sw) {
 			modal.SelectedANSI = i
@@ -516,31 +697,51 @@ func (modal *SettingsModal) drawColorsTab(font rl.Font, boxRect rl.Rectangle, th
 	}
 
 	ansiFieldID := fmt.Sprintf("ansi:%d", modal.SelectedANSI)
-	ansiInp := rl.NewRectangle(boxRect.X+pad+8*28+10, y+10, 120, 28)
+	ansiLabel := fmt.Sprintf("ANSI %d", modal.SelectedANSI)
+	ansiLblSz := rl.MeasureTextEx(monoFont, ansiLabel, TypeMonoSm, 0)
+	ansiInp := rl.NewRectangle(rightX-116, card2.Y+42, 116, 28)
+	ansiSw := rl.NewRectangle(ansiInp.X-34, card2.Y+44, 24, 24)
+	ansiSwR := roundnessForRadius(ansiSw, 6)
+	rl.DrawTextEx(monoFont, ansiLabel, rl.NewVector2(rightX-ansiLblSz.X, card2.Y+20), TypeMonoSm, 0, Theme.OnChromeMuted)
+	if c, ok := ParseHexColor(ov.ANSI[modal.SelectedANSI]); ok {
+		rl.DrawRectangleRounded(ansiSw, ansiSwR, 6, c)
+	}
+	rl.DrawRectangleRoundedLinesEx(ansiSw, ansiSwR, 6, 1, Theme.OutlineVariant)
+
 	ansiFocused := modal.EditingField == ansiFieldID
 	ansiVal := ov.ANSI[modal.SelectedANSI]
 	if ansiFocused {
 		ansiVal = modal.HexInput
 	}
-	DrawInputBox(font, ansiInp, ansiVal, "#RRGGBB", ansiFocused, false)
-	if rl.IsMouseButtonPressed(rl.MouseLeftButton) && rl.CheckCollisionPointRec(mouse, ansiInp) {
+	DrawInputBox(monoFont, ansiInp, ansiVal, "#RRGGBB", ansiFocused, false)
+	if rl.IsMouseButtonPressed(rl.MouseLeftButton) && (rl.CheckCollisionPointRec(mouse, ansiInp) || rl.CheckCollisionPointRec(mouse, ansiSw)) {
 		modal.EditingField = ansiFieldID
 		modal.HexInput = ov.ANSI[modal.SelectedANSI]
 	}
+	y = card2.Y + card2.Height + 26
 
-	footerY := boxRect.Y + boxRect.Height - 48
-	nameRect := rl.NewRectangle(boxRect.X+pad, footerY, 210, 32)
-	DrawInputBox(font, nameRect, modal.ThemeNameInput, "Nome do novo tema...", modal.EditingField == "theme_name", false)
+	// Section 3: Salvar como tema
+	y = drawSettingsSectionHeader(titleFont, bodyFont, baseX, y, "Salvar como tema", "Exporta as cores atuais como um novo tema reutilizável.")
+	const saveCardH = float32(62)
+	card3 := rl.NewRectangle(baseX, y, innerW, saveCardH)
+	drawSettingsCardBg(card3)
+
+	const saveBtnW = float32(128)
+	saveThemeBtn := rl.NewRectangle(rightX-saveBtnW, card3.Y+(saveCardH-32)*0.5, saveBtnW, 32)
+	nameRect := rl.NewRectangle(baseX+18, card3.Y+(saveCardH-32)*0.5, saveThemeBtn.X-(baseX+18)-12, 32)
+	DrawInputBox(bodyFont, nameRect, modal.ThemeNameInput, "Nome do novo tema...", modal.EditingField == "theme_name", false)
 	if rl.IsMouseButtonPressed(rl.MouseLeftButton) && rl.CheckCollisionPointRec(mouse, nameRect) {
 		modal.EditingField = "theme_name"
 	}
 
-	saveThemeBtn := rl.NewRectangle(boxRect.X+pad+220, footerY, 110, 32)
-	if DrawButton(font, saveThemeBtn, "Salvar Tema", true, rl.CheckCollisionPointRec(mouse, saveThemeBtn)) {
+	if DrawButton(labelFont, saveThemeBtn, "Salvar tema", true, rl.CheckCollisionPointRec(mouse, saveThemeBtn)) {
 		if name := strings.TrimSpace(modal.ThemeNameInput); name != "" {
 			action.SaveCustomTheme = name
 			modal.ThemeNameInput = ""
 			modal.EditingField = ""
 		}
 	}
+	y = card3.Y + card3.Height
+
+	return y - startY
 }

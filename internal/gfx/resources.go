@@ -272,11 +272,8 @@ func DrawTextEx(font Font, text string, position Vector2, fontSize float32, spac
 	var n uint32
 	if h, ok := resolveFontHandle(font, fontSize); ok {
 		if ascent, descent, lineHeight, okM := g.ctx.FontMetrics(h); okM && ascent > 0 && ascent <= fontSize*1.5 && lineHeight > 0 && lineHeight <= fontSize*2.0 {
-			d := descent
-			if d < 0 {
-				d = -d
-			}
-			baselineY = position.Y + (lineHeight-(ascent+d))*0.5 + ascent
+			_ = descent
+			baselineY = position.Y + lineHeight*0.5 + fontSize*0.32
 		}
 		if spacing != 0 {
 			n = g.ctx.ShapeTextFontEx(h, text, position.X, baselineY, fc, flange.TextStyle{LetterSpacing: spacing}, dst)

@@ -35,6 +35,7 @@ type Config struct {
 	WindowButtonsPosition string                    `json:"window_buttons_position,omitempty"`
 	CornerRadius          *float32                  `json:"corner_radius,omitempty"`
 	WindowCornerRadius    *float32                  `json:"window_corner_radius,omitempty"`
+	PreferDiscreteGPU     bool                      `json:"prefer_discrete_gpu,omitempty"`
 	TargetFPS             int                       `json:"target_fps"`
 	SessionUI           string                    `json:"session_ui"`
 	SidebarPosition     string                    `json:"sidebar_position,omitempty"`

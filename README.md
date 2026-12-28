@@ -26,9 +26,9 @@ Emulador de terminal em Go construído com `flange` (Vulkan 1.3 + SDL3), `libgho
 ## ✨ Principais Recursos
 
 - **Emulação VT de alta performance:** motor baseado em `libghostty-vt` via CGO.
-- **Renderização GPU com `flange` (Vulkan 1.3 + SDL3):** transparência real, *blur* configurável, imagens inline (`OSC 1337` e Kitty `\x1b_G`) e suporte a GIFs animados.
-- **Abas, grupos e tiling BSP:** agrupamento automático por diretório e divisão de painéis estilo Hyprland (*dwindle*) com *vim motions* e redimensionamento arrastando a divisória.
-- **Interface configurável:** `sidebar` (com estados automática, fixa aberta ou fechada), `topbar` ou `none`, cofre (*Vault*), busca no scrollback, cópia automática ao selecionar texto e menu de configurações integrado (`Ctrl + ,`).
+- **Renderização GPU com `flange` (Vulkan 1.3 + SDL3):** transparência real, *backdrop blur* nativo do compositor (Wayland/X11), seleção de GPU (integrada/dedicada), FPS automático acompanhando o refresh rate do monitor, imagens inline (`OSC 1337` e Kitty `\x1b_G`) e suporte a GIFs animados.
+- **Abas, grupos e tiling BSP:** agrupamento automático por diretório opcional, desagrupamento de sessões e divisão de painéis estilo Hyprland (*dwindle*) com *vim motions* e redimensionamento arrastando a divisória.
+- **Interface configurável:** barra lateral posicionável à esquerda ou à direita (com estados automática, fixa aberta ou fechada), decoração de janela opcional do Flange (CSD com botões à esquerda/direita e arredondamento independente da janela e do terminal), Cofre de senhas (*Vault*) opcional com favoritos e janela flutuante em prompts de senha, busca no scrollback, cópia automática ao selecionar texto e menu de configurações integrado (`Ctrl + ,`).
 - **Shaders GLSL com hot-reload:** 13 shaders padrão pré-compiladas em SPIR-V embutidas em `internal/gfx/spv/` (funcionam sem `glslc`) e tradução automática para Vulkan 1.3 com compilação via `glslc` para shaders customizadas (`docs/SHADER_API.md`).
 
 ---
@@ -84,6 +84,7 @@ instalar o binário, os ícones e a entrada `.desktop` no menu do sistema.
 | `make build` | Compila o binário em `bin/gemtty` |
 | `make run` | Compila e executa `bin/gemtty` |
 | `make test` | Executa `CGO_ENABLED=1 go test ./...` |
+| `make changelog` | Gera/atualiza o `CHANGELOG.md` com base no histórico de commits |
 | `make shaders` | Regenera `internal/gfx/spv/*.spv` a partir de `shaders/*.fs` (requer `glslc`) |
 | `make init-shaders` | Cria `~/.config/gemtty/shaders` com um template de shader |
 | `make install-bin` | Compila e instala apenas o binário em `$(BINDIR)` |
@@ -121,8 +122,9 @@ Variáveis aceitas pelo `Makefile`:
 | `FLANGE_DIR` | `third_party/flange` | Diretório onde o `flange` é clonado e compilado |
 
 O alvo padrão `make` já instala o binário em `~/.local/bin`. Use `make install`
-quando também quiser ícones e a entrada no menu de aplicativos. Para escolher
-outro diretório de binários:
+quando também quiser ícones e a entrada no menu de aplicativos. Para conferir a
+versão compilada, execute `./bin/gemtty --version`. Para escolher outro
+diretório de binários:
 
 ```bash
 make BINDIR="$HOME/bin"
@@ -208,9 +210,17 @@ O arquivo de configuração fica em `~/.config/gemtty/config.json`:
   "line_height": 1.0,
   "background_opacity": 0.88,
   "blur": false,
-  "target_fps": 60,
+  "target_fps": 0,
+  "prefer_discrete_gpu": false,
   "session_ui": "sidebar",
+  "sidebar_position": "left",
   "sidebar_default_state": "auto-hide",
+  "window_decorations": true,
+  "window_buttons_position": "right",
+  "corner_radius": 12,
+  "window_corner_radius": 12,
+  "vault_enabled": false,
+  "auto_group_by_dir": true,
   "pane_gap": 6,
   "pane_border_size": 2,
   "cursor_style": "block",
@@ -224,9 +234,18 @@ O arquivo de configuração fica em `~/.config/gemtty/config.json`:
 - `line_height`: multiplicador de altura de linha (padrão `1.0`).
 - O menu `Ctrl+,` lista apenas as fontes monoespaçadas instaladas na máquina; a lista suspensa tem rolagem pelo mouse.
 - Fallback automático: Nerd Fonts instaladas são descobertas e carregadas em blocos, priorizando ícones de distribuição, branch e linguagens (Arch Linux, Git, Go, Python, Rust etc.), mesmo que a fonte principal seja outra.
-- `session_ui`: `"sidebar"`, `"topbar"` ou `"none"`.
+- `session_ui`: `"sidebar"` ou `"none"`.
+- `sidebar_position`: lado onde a barra lateral fica posicionada (`"left"` ou `"right"`).
 - `sidebar_default_state`: estado inicial da sidebar (`"auto-hide"`, `"pinned"` ou `"closed"`).
-- `blur`: ativa efeito de *blur* no fundo (combinado com `background_opacity`).
+- `window_decorations`: `true` usa a decoração nativa do Desktop; `false` usa a decoração própria do Flange (CSD). Requer reiniciar para aplicar.
+- `window_buttons_position`: lado dos botões minimizar, maximizar e fechar no modo Flange (`"left"` ou `"right"`).
+- `corner_radius`: raio em pixels dos cantos internos do terminal (`0` = reto).
+- `window_corner_radius`: raio em pixels dos cantos externos da janela no modo Flange (`0` = reto).
+- `target_fps`: `0` (Auto — segue o refresh rate do monitor) ou limite manual de FPS (aplica ao reiniciar).
+- `prefer_discrete_gpu`: escolhe entre GPU integrada (`false`) ou dedicada (`true`).
+- `vault_enabled`: habilita o Cofre de senhas (*Vault*) na barra lateral e no menu flutuante em prompts de senha.
+- `auto_group_by_dir`: agrupa automaticamente novas sessões pelo diretório de trabalho atual.
+- `blur`: ativa desfoque nativo do compositor (*backdrop blur* em Wayland/X11) atrás da janela translúcida (combinado com `background_opacity`).
 - `copy_on_select`: copia automaticamente ao soltar o mouse após selecionar texto (padrão `true`).
 - `scrollback_lines`: quantidade de linhas mantidas no histórico de rolagem (padrão `10000`).
 - Shaders personalizadas (`.glsl` ou `.fs`) podem ser colocadas em `~/.config/gemtty/shaders/` (requer `glslc` para compilação em tempo de execução). Veja detalhes em [docs/SHADER_API.md](docs/SHADER_API.md).
@@ -244,6 +263,12 @@ O arquivo de configuração fica em `~/.config/gemtty/config.json`:
 - [x] Temas de cores customizáveis e fallback de fontes (Nerd Fonts / emojis)
 - [ ] Sessões SSH nativas (`internal/session`)
 - [ ] Releases pré-compiladas para Linux
+
+---
+
+## 🤝 Contribuindo
+
+Consulte [CONTRIBUTING.md](CONTRIBUTING.md) para diretrizes de contribuição, commits semânticos e fluxo de desenvolvimento. O histórico de alterações está disponível em [CHANGELOG.md](CHANGELOG.md).
 
 ---
 

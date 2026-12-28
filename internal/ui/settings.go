@@ -240,11 +240,6 @@ func (modal *SettingsModal) Draw(font rl.Font, bounds rl.Rectangle, cfg *config.
 
 	contentRect := rl.NewRectangle(bounds.X, divY+1, bounds.Width, bounds.Y+bounds.Height-divY-1)
 
-	if modal.ActiveTab == 4 {
-		modal.drawColorsTab(bodyFont, contentRect, cfg.Theme, mouse, &action)
-		return action
-	}
-
 	if !modal.FontDropdownOpen && rl.CheckCollisionPointRec(mouse, contentRect) {
 		if wheel := rl.GetMouseWheelMove(); wheel != 0 {
 			modal.TabScroll[modal.ActiveTab] -= wheel * 34
@@ -268,9 +263,10 @@ func (modal *SettingsModal) Draw(font rl.Font, bounds rl.Rectangle, cfg *config.
 	case 3:
 		subRect := rl.NewRectangle(baseX, contentRect.Y, innerW, contentRect.Height)
 		contentH = modal.drawShadersTab(bodyFont, subRect, startY, cfg, shaderSummary, mouse, &action)
+	case 4:
+		contentH = modal.drawColorsTab(titleFont, bodyFont, labelFont, monoFont, baseX, innerW, startY, cfg.Theme, mouse, &action)
 	case 5:
-		subRect := rl.NewRectangle(baseX, contentRect.Y, innerW, contentRect.Height)
-		contentH = modal.drawKeybindsEnvTab(bodyFont, subRect, startY, cfg, mouse, &action)
+		contentH = modal.drawKeybindsEnvTab(titleFont, bodyFont, labelFont, monoFont, baseX, innerW, startY, cfg, mouse, &action)
 	}
 	rl.EndScissorMode()
 

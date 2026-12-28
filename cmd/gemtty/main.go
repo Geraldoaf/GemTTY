@@ -87,6 +87,9 @@ func main() {
 	if !cfg.IsWindowDecorations() {
 		flags |= rl.FlagWindowUndecorated
 	}
+	if cfg.PreferDiscreteGPU {
+		flags |= rl.FlagPreferDiscreteGPU
+	}
 	rl.SetConfigFlags(flags)
 	rl.SetTargetFPS(int32(cfg.TargetFPS))
 	rl.InitWindow(1000, 600, "Gemtty")
