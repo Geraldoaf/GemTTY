@@ -31,8 +31,11 @@ type Config struct {
 	BlurRadius        float32                   `json:"blur_radius,omitempty"`
 	WindowPaddingX    int                       `json:"window_padding_x"`
 	WindowPaddingY    int                       `json:"window_padding_y"`
-	WindowDecorations *bool                     `json:"window_decorations,omitempty"`
-	TargetFPS         int                       `json:"target_fps"`
+	WindowDecorations     *bool                     `json:"window_decorations,omitempty"`
+	WindowButtonsPosition string                    `json:"window_buttons_position,omitempty"`
+	CornerRadius          *float32                  `json:"corner_radius,omitempty"`
+	WindowCornerRadius    *float32                  `json:"window_corner_radius,omitempty"`
+	TargetFPS             int                       `json:"target_fps"`
 	SessionUI           string                    `json:"session_ui"`
 	SidebarPosition     string                    `json:"sidebar_position,omitempty"`
 	SidebarDefaultState string                    `json:"sidebar_default_state,omitempty"`
@@ -387,6 +390,43 @@ func DefaultKeybindings() map[string]string {
 	}
 }
 
+const defaultCornerRadius = float32(10)
+
+// ClampCornerRadius limita o raio dos cantos em pixels lógicos (0..24).
+func ClampCornerRadius(r float32) float32 {
+	if r < 0 {
+		return 0
+	}
+	if r > 24 {
+		return 24
+	}
+	return r
+}
+
+// EffectiveCornerRadius retorna o raio configurado para o terminal interno ou o padrão (10px).
+func (c Config) EffectiveCornerRadius() float32 {
+	if c.CornerRadius == nil {
+		return defaultCornerRadius
+	}
+	return ClampCornerRadius(*c.CornerRadius)
+}
+
+// EffectiveWindowCornerRadius retorna o raio configurado para os cantos externos da janela (modo Flange) ou o padrão (10px).
+func (c Config) EffectiveWindowCornerRadius() float32 {
+	if c.WindowCornerRadius == nil {
+		return defaultCornerRadius
+	}
+	return ClampCornerRadius(*c.WindowCornerRadius)
+}
+
+// NormalizeWindowButtonsPosition garante "left" ou "right".
+func NormalizeWindowButtonsPosition(pos string) string {
+	if strings.ToLower(strings.TrimSpace(pos)) == "left" {
+		return "left"
+	}
+	return "right"
+}
+
 // NormalizeSidebarPosition garante "left" ou "right".
 func NormalizeSidebarPosition(pos string) string {
 	if strings.ToLower(strings.TrimSpace(pos)) == "right" {
@@ -415,9 +455,10 @@ func Load() Config {
 		WindowPaddingX:      defaultWindowPaddingX,
 		WindowPaddingY:      defaultWindowPaddingY,
 		TargetFPS:           defaultTargetFPS,
-		SessionUI:           defaultSessionUI,
-		SidebarPosition:     "left",
-		SidebarDefaultState: defaultSidebarDefaultState,
+		SessionUI:             defaultSessionUI,
+		SidebarPosition:       "left",
+		WindowButtonsPosition: "right",
+		SidebarDefaultState:   defaultSidebarDefaultState,
 		SidebarWidth:        defaultSidebarWidth,
 		PaneGap:             defaultPaneGap,
 		PaneBorderSize:      defaultPaneBorderSize,
@@ -466,6 +507,7 @@ func normalizeConfig(cfg *Config) {
 	}
 	cfg.SessionUI = NormalizeSessionUI(cfg.SessionUI)
 	cfg.SidebarPosition = NormalizeSidebarPosition(cfg.SidebarPosition)
+	cfg.WindowButtonsPosition = NormalizeWindowButtonsPosition(cfg.WindowButtonsPosition)
 	cfg.SidebarDefaultState = NormalizeSidebarDefaultState(cfg.SidebarDefaultState)
 	cfg.SidebarWidth = ClampSidebarWidth(cfg.SidebarWidth)
 	cfg.CursorStyle = NormalizeCursorStyle(cfg.CursorStyle)

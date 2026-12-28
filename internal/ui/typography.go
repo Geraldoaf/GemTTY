@@ -16,16 +16,16 @@ type UITypography struct {
 
 // GhostShell typographic scale tokens (in logical pixels).
 const (
-	TypeDisplayLg   float32 = 36
-	TypeHeadlineLg  float32 = 22
-	TypeHeadlineMd  float32 = 18
-	TypeTitleMd     float32 = 15
-	TypeBodyMd      float32 = 13
-	TypeBodySm      float32 = 12
-	TypeLabelLg     float32 = 13
-	TypeLabelSm     float32 = 12
-	TypeMonoMd      float32 = 13
-	TypeMonoSm      float32 = 12
+	TypeDisplayLg  float32 = 36
+	TypeHeadlineLg float32 = 22
+	TypeHeadlineMd float32 = 18
+	TypeTitleMd    float32 = 15
+	TypeBodyMd     float32 = 13
+	TypeBodySm     float32 = 12
+	TypeLabelLg    float32 = 13
+	TypeLabelSm    float32 = 12
+	TypeMonoMd     float32 = 13
+	TypeMonoSm     float32 = 12
 
 	TrackHeadlineLg float32 = -0.2
 	TrackHeadlineMd float32 = -0.1

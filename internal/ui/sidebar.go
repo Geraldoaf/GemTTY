@@ -47,6 +47,7 @@ func (state SidebarState) Label() string {
 type Sidebar struct {
 	State            SidebarState
 	Position         string // "left" or "right"
+	TopOffset        float32
 	IsOpen           bool
 	Width            float32
 	CurrentWidth     float32
@@ -87,6 +88,18 @@ func (sidebar *Sidebar) SetPosition(pos string) {
 	} else {
 		sidebar.Position = "left"
 	}
+}
+
+// SetTopOffset sets the vertical offset reserved for a client-side title bar.
+func (sidebar *Sidebar) SetTopOffset(y float32) {
+	if y < 0 {
+		y = 0
+	}
+	sidebar.TopOffset = y
+}
+
+func (sidebar *Sidebar) listTopY() float32 {
+	return sidebar.TopOffset + sidebarListTopY
 }
 
 func (sidebar *Sidebar) originX(screenWidth float32) float32 {
@@ -149,19 +162,21 @@ func (sidebar *Sidebar) DraggingPane() (int, bool) {
 }
 
 func (sidebar *Sidebar) TerminalBounds(screenWidth, screenHeight float32) rl.Rectangle {
+	top := sidebar.TopOffset + 8
 	if sidebar.IsRight() {
-		return rl.NewRectangle(8, 8, screenWidth-sidebar.CurrentWidth-16, screenHeight-16)
+		return rl.NewRectangle(8, top, screenWidth-sidebar.CurrentWidth-16, screenHeight-top-8)
 	}
 	left := sidebar.CurrentWidth + 8
-	return rl.NewRectangle(left, 8, screenWidth-left-8, screenHeight-16)
+	return rl.NewRectangle(left, top, screenWidth-left-8, screenHeight-top-8)
 }
 
 func (sidebar *Sidebar) GridBounds(screenWidth, screenHeight float32) rl.Rectangle {
+	top := sidebar.TopOffset + 8
 	if sidebar.IsRight() {
-		return rl.NewRectangle(8, 8, screenWidth-sidebar.TargetWidth-16, screenHeight-16)
+		return rl.NewRectangle(8, top, screenWidth-sidebar.TargetWidth-16, screenHeight-top-8)
 	}
 	left := sidebar.TargetWidth + 8
-	return rl.NewRectangle(left, 8, screenWidth-left-8, screenHeight-16)
+	return rl.NewRectangle(left, top, screenWidth-left-8, screenHeight-top-8)
 }
 
 // TogglePin mantém o botão interno da sidebar: fixa aberta ou volta ao
@@ -314,7 +329,7 @@ func (sidebar *Sidebar) Draw(font rl.Font, state DrawState) UIAction {
 	sidebar.updateScrollOffset(mouse, baseX, maxListBottom, contentHeight)
 
 	// Corta tudo que ultrapassar sidebar.CurrentWidth durante a animação de abrir/fechar
-	rl.BeginScissorMode(int32(baseX), 0, int32(sidebar.CurrentWidth), int32(screenHeight))
+	rl.BeginScissorMode(int32(baseX), int32(sidebar.TopOffset), int32(sidebar.CurrentWidth), int32(screenHeight-sidebar.TopOffset))
 	rl.SetBlendFactorsSeparate(0x0302, 0x0303, 0x0000, 0x0001, 0x8006, 0x8006)
 	rl.BeginBlendMode(rl.BlendCustomSeparate)
 	sidebar.drawHeader(font, baseX, mouse, bgAlpha, &action)
@@ -322,12 +337,13 @@ func (sidebar *Sidebar) Draw(font rl.Font, state DrawState) UIAction {
 	rl.EndBlendMode()
 	rl.EndScissorMode()
 
-	if maxListBottom > sidebarListTopY {
-		rl.BeginScissorMode(int32(baseX), int32(sidebarListTopY), int32(sidebar.CurrentWidth), int32(maxListBottom-sidebarListTopY))
+	listTop := sidebar.listTopY()
+	if maxListBottom > listTop {
+		rl.BeginScissorMode(int32(baseX), int32(listTop), int32(sidebar.CurrentWidth), int32(maxListBottom-listTop))
 		rl.SetBlendFactorsSeparate(0x0302, 0x0303, 0x0000, 0x0001, 0x8006, 0x8006)
 		rl.BeginBlendMode(rl.BlendCustomSeparate)
 		listMouse := mouse
-		if mouse.Y < sidebarListTopY || mouse.Y > maxListBottom || !inSidebar {
+		if mouse.Y < listTop || mouse.Y > maxListBottom || !inSidebar {
 			listMouse = rl.NewVector2(-1000, -1000)
 		}
 		sidebar.drawSessionList(font, baseX, entries, state, listMouse, bgAlpha, &action)
@@ -375,12 +391,13 @@ func (sidebar *Sidebar) calcListContentHeight(entries []SessionEntry) float32 {
 }
 
 func (sidebar *Sidebar) updateScrollOffset(mouse rl.Vector2, baseX, maxListBottom, contentHeight float32) {
-	visibleHeight := maxListBottom - sidebarListTopY
+	listTop := sidebar.listTopY()
+	visibleHeight := maxListBottom - listTop
 	maxScroll := contentHeight - visibleHeight
 	if maxScroll < 0 {
 		maxScroll = 0
 	}
-	if mouse.X >= baseX && mouse.X <= baseX+sidebar.CurrentWidth && mouse.Y >= sidebarListTopY && mouse.Y <= maxListBottom {
+	if mouse.X >= baseX && mouse.X <= baseX+sidebar.CurrentWidth && mouse.Y >= listTop && mouse.Y <= maxListBottom {
 		wheel := rl.GetMouseWheelMove()
 		if wheel != 0 {
 			sidebar.scrollOffset -= wheel * 28
@@ -395,7 +412,7 @@ func (sidebar *Sidebar) updateScrollOffset(mouse rl.Vector2, baseX, maxListBotto
 }
 
 func (sidebar *Sidebar) drawHeader(font rl.Font, baseX float32, mouse rl.Vector2, bgAlpha uint8, action *UIAction) {
-	const headerY = float32(12)
+	headerY := sidebar.TopOffset + 12
 	const headerH = float32(32)
 
 	DrawIconTerminal(baseX+sidebarPadX+9, headerY+headerH/2, 13, Theme.Primary)
@@ -442,7 +459,7 @@ func (sidebar *Sidebar) drawSessionList(
 	bgAlpha uint8,
 	action *UIAction,
 ) float32 {
-	nextY := sidebarListTopY - sidebar.scrollOffset
+	nextY := sidebar.listTopY() - sidebar.scrollOffset
 	totalSessions := len(state.Items)
 
 	for _, entry := range entries {

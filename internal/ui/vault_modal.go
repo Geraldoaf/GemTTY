@@ -123,31 +123,31 @@ func (m *VaultModal) HandleInput(unlocked bool, entries []vault.Entry) VaultActi
 			return act
 		}
 		if m.Floating && unlocked && !m.Adding {
-		readTypedChars(&m.FilterInput)
-		if rl.IsKeyPressed(rl.KeyBackspace) || rl.IsKeyPressedRepeat(rl.KeyBackspace) {
-			m.FilterInput = popLastRune(m.FilterInput)
-			m.SelectedIdx = 0
-		}
-		filtered := m.filterEntries(entries)
-		if len(filtered) > 0 {
-			if rl.IsKeyPressed(rl.KeyDown) {
-				m.SelectedIdx = (m.SelectedIdx + 1) % len(filtered)
+			readTypedChars(&m.FilterInput)
+			if rl.IsKeyPressed(rl.KeyBackspace) || rl.IsKeyPressedRepeat(rl.KeyBackspace) {
+				m.FilterInput = popLastRune(m.FilterInput)
+				m.SelectedIdx = 0
 			}
-			if rl.IsKeyPressed(rl.KeyUp) {
-				m.SelectedIdx = (m.SelectedIdx - 1 + len(filtered)) % len(filtered)
-			}
-			if rl.IsKeyPressed(rl.KeyEnter) || rl.IsKeyPressed(rl.KeyKpEnter) {
-				if m.SelectedIdx >= 0 && m.SelectedIdx < len(filtered) {
-					e := filtered[m.SelectedIdx]
-					act.FillEntry = &e
-					return act
+			filtered := m.filterEntries(entries)
+			if len(filtered) > 0 {
+				if rl.IsKeyPressed(rl.KeyDown) {
+					m.SelectedIdx = (m.SelectedIdx + 1) % len(filtered)
+				}
+				if rl.IsKeyPressed(rl.KeyUp) {
+					m.SelectedIdx = (m.SelectedIdx - 1 + len(filtered)) % len(filtered)
+				}
+				if rl.IsKeyPressed(rl.KeyEnter) || rl.IsKeyPressed(rl.KeyKpEnter) {
+					if m.SelectedIdx >= 0 && m.SelectedIdx < len(filtered) {
+						e := filtered[m.SelectedIdx]
+						act.FillEntry = &e
+						return act
+					}
 				}
 			}
+			return act
 		}
-		return act
-	}
 
-	if m.FilterFocused {
+		if m.FilterFocused {
 			m.FilterFocused = false
 			return act
 		}

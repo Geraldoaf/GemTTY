@@ -83,7 +83,11 @@ func main() {
 
 	cfg := config.Load()
 
-	rl.SetConfigFlags(rl.FlagWindowResizable | rl.FlagWindowTransparent)
+	flags := rl.FlagWindowResizable | rl.FlagWindowTransparent
+	if !cfg.IsWindowDecorations() {
+		flags |= rl.FlagWindowUndecorated
+	}
+	rl.SetConfigFlags(flags)
 	rl.SetTargetFPS(int32(cfg.TargetFPS))
 	rl.InitWindow(1000, 600, "Gemtty")
 	setWindowIcon()
