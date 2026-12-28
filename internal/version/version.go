@@ -4,7 +4,7 @@ import "fmt"
 
 // Values below can be overridden at build time via -ldflags "-X ...".
 var (
-	Version   = "0.1.1"
+	Version   = "0.1.3"
 	Commit    = "dev"
 	BuildDate = ""
 )

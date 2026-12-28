@@ -6,6 +6,17 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-28
+
+### Adicionado
+- Decoração de janela própria do **Flange (CSD)** opcional (`window_decorations`), com barra de título integrada e escolha do lado dos botões de ação (`window_buttons_position`: Esquerda ou Direita).
+- Suporte nativo a arrastar e redimensionar pelas bordas no modo CSD via `SetCSDHitTest` da `libflange`.
+- Controles independentes para **Arredondamento do terminal** (`corner_radius`) e **Arredondamento da janela** (`window_corner_radius`).
+- Backdrop blur do compositor (Wayland/X11) recortado exatamente ao raio dos cantos externos da janela via `SetBackdropBlurEx`.
+
+### Melhorado
+- Modularização interna dos pacotes `app`, `gfx`, `terminal`, `ui` e `vt`.
+
 ## [0.1.1] - 2026-12-28
 
 ### Adicionado
