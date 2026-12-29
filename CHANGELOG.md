@@ -6,6 +6,11 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 
 ## [Unreleased]
 
+## [0.1.6] - 2026-12-29
+
+### Corrigido
+- Ancoragem rígida de cada glifo do terminal à coluna exata da grade (`col * charWidth`) em `internal/terminal/instance_render.go`, eliminando deriva e sobreposição entre trechos normais, negrito, código destacado, acentos e fallbacks independente da fonte escolhida.
+
 ## [0.1.5] - 2026-12-29
 
 ### Adicionado
