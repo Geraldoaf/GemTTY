@@ -6,6 +6,36 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-29
+
+### Adicionado
+- Fontes da interface (`Space Grotesk`, `Geist`, `Geist Mono`) embutidas no binário via `//go:embed` (`internal/ui/fonts/`).
+- Seletor modal de fontes estilo Konsole com busca, colunas de **Fonte**, **Estilo da fonte** (via `fc-list`), **Tamanho** e **Amostra** ao vivo com navegação por teclado (`↑`/`↓`/`Enter`).
+- Tamanhos independentes para **Fonte da interface** (`ui_font_size`) e **Fonte mono da interface** (`ui_mono_font_size`) com escala proporcional da UI.
+- Seletor **Color Wheel (HSV)** modal ao clicar em qualquer swatch de cor (incluindo paleta ANSI 0–15 em 1 clique).
+- Cores independentes para `ui_text`, `window_border`, `terminal_border`, `button_border`, `border_focus`, `border` e `gap`.
+- Opacidade global unificada e controles individuais para **terminal**, **barra lateral** e **barra superior** (Flange CSD).
+- Shaders independentes por região (**Shader global**, **Shader do terminal** e **Shader do painel**) integrados à `libflange v0.1.4` (`BeginPostRegionWithEffect`).
+- Opção **Comportamento da barra lateral** (`Travada` | `Dinâmica`) nas Configurações e seleção de **GPU** (Integrada | Dedicada).
+- **Ícones dinâmicos** por processo ativo nas abas da barra lateral (incluindo suporte a wrappers `sudo`/`env` e shells customizados como `gesh` via árvore `/proc`).
+- Criação de **grupos customizados vazios** (sem abrir sessão automaticamente) com botão de pasta no cabeçalho e arraste para qualquer grupo (incluindo promoção de grupos por diretório).
+- Gravação interativa de atalhos na aba **Atalhos**, scrollbars sutis, suporte a `Ctrl+V` nos campos de texto e indicador `Salvar alterações •`.
+- Guia de contribuição [CONTRIBUTING.md](CONTRIBUTING.md).
+
+### Alterado
+- Abas **Shaders**, **Cores** e **Atalhos** remodeladas no padrão visual GhostShell.
+- Navegação livre pela barra lateral com **Configurações** ou **Cofre** abertos (clicar em uma sessão fecha o painel automaticamente).
+- Opções exclusivas do modo Flange (CSD) ficam ocultas no modo Desktop.
+- Cabeçalho da barra lateral simplificado para **Sessões**.
+
+### Corrigido
+- Alinhamento óptico vertical dos textos e pixel-snapping em `DrawTextEx`.
+- Renderização de caracteres acentuados (ABNT/Latin-1) no mesmo run `DrawTextEx`.
+- Redimensionamento proporcional de emojis coloridos ao `fontSize` do terminal.
+- Botões da barra de título (Flange CSD) convertidos para ícones vetoriais (`DrawIconClose`) e toast reposicionado abaixo da barra.
+- Recarregamento de `ui.Typography` ao aplicar zoom (`Ctrl + -` / `Ctrl + +`).
+- Botão **Restaurar padrões** no cabeçalho das Configurações agora restaura todas as configurações (`ResetAllDefaults`).
+
 ## [0.1.3] - 2026-12-28
 
 ### Adicionado
