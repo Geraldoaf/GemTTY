@@ -32,7 +32,7 @@ var (
 	systemFontsEntries []fontEntry
 )
 
-func loadFontSet(family string, size int) terminal.FontSet {
+func loadFontSet(family string, size int, weight string) terminal.FontSet {
 	var (
 		regular       rl.Font
 		regularGlyphs map[rune]struct{}
@@ -66,6 +66,13 @@ func loadFontSet(family string, size int) terminal.FontSet {
 	baseFamily := strings.TrimSpace(family)
 	if baseFamily == "" || regularPath == "" {
 		baseFamily = "JetBrains Mono"
+	}
+
+	if w := strings.TrimSpace(weight); w != "" && !strings.EqualFold(w, "regular") {
+		if wf, wg := loadSystemFontVariant(size, codepoints, baseFamily+":style="+w); wf.Texture.ID != 0 {
+			regular = wf
+			regularGlyphs = wg
+		}
 	}
 
 	bold, boldGlyphs := loadSystemFontVariant(size, codepoints, baseFamily+":style=Bold")
@@ -529,4 +536,51 @@ func availableMonoFontFamilies(entries []fontEntry, isMono func(string) bool) []
 func listAvailableFonts() []string {
 	result := []string{""}
 	return append(result, availableFontFamilies(loadSystemFontEntries())...)
+}
+
+// listFontStyles retorna os estilos reais instalados via fontconfig para a
+// família informada, com "Regular" sempre primeiro quando existir.
+func listFontStyles(family string) []string {
+	baseFamily := strings.TrimSpace(family)
+	if baseFamily == "" {
+		baseFamily = "JetBrains Mono"
+	}
+	out, err := exec.Command("fc-list", "--format=%{style}\n", ":family="+baseFamily).Output()
+	if err != nil {
+		return []string{"Regular"}
+	}
+	seen := make(map[string]bool)
+	var styles []string
+	for _, line := range strings.Split(string(out), "\n") {
+		s := strings.TrimSpace(line)
+		if s == "" {
+			continue
+		}
+		if idx := strings.IndexByte(s, ','); idx >= 0 {
+			s = strings.TrimSpace(s[:idx])
+		}
+		if s == "" {
+			continue
+		}
+		key := strings.ToLower(s)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		styles = append(styles, s)
+	}
+	if len(styles) == 0 {
+		return []string{"Regular"}
+	}
+	sort.Slice(styles, func(i, j int) bool {
+		li, lj := strings.ToLower(styles[i]), strings.ToLower(styles[j])
+		if li == "regular" && lj != "regular" {
+			return true
+		}
+		if lj == "regular" && li != "regular" {
+			return false
+		}
+		return li < lj
+	})
+	return styles
 }

@@ -59,8 +59,14 @@ type App struct {
 	cfg             config.Config
 	font            rl.Font
 	fonts           terminal.FontSet
-	reloadFont      func(string, int) terminal.FontSet
-	availableFonts  []string
+	reloadFont            func(string, int, string) terminal.FontSet
+	listFontStyles        func(string) []string
+	availableFonts        []string
+	availableFontStyles   []string
+	appliedUIFontFamily   string
+	appliedUIMonoFamily   string
+	appliedUIFontSize     int
+	appliedUIMonoFontSize int
 	defaultFontSize int
 	charWidth       int
 	charHeight      int
@@ -73,9 +79,15 @@ type App struct {
 	vaultUnlockCh chan error
 	pipeline      *render.Pipeline
 
-	opacity       float32
-	shaderPresets []shaderPreset
-	presetIdx     int
+	opacity             float32
+	shaderPresets       []shaderPreset
+	presetIdx           int
+	termEffectShader    rl.Shader
+	termEffectID        uint32
+	termEffectName      string
+	sidebarEffectShader rl.Shader
+	sidebarEffectID     uint32
+	sidebarEffectName   string
 
 	panes              []*paneState
 	paneByID           map[int]*paneState
@@ -108,7 +120,7 @@ func measureCellMetrics(font rl.Font, fontSize int) (int, int) {
 	return cw, ch
 }
 
-func New(cfg config.Config, fonts terminal.FontSet, reloadFont func(string, int) terminal.FontSet, availableFonts []string) (*App, error) {
+func New(cfg config.Config, fonts terminal.FontSet, reloadFont func(string, int, string) terminal.FontSet, availableFonts []string, listFontStyles func(string) []string) (*App, error) {
 	if _, err := config.EnsureShadersDir(); err != nil {
 		log.Println("Aviso: não foi possível criar diretório de shaders do usuário:", err)
 	}
@@ -118,7 +130,7 @@ func New(cfg config.Config, fonts terminal.FontSet, reloadFont func(string, int)
 
 	ui.RegisterCustomThemes(config.LoadCustomThemes())
 	ui.ApplyTheme(cfg.Theme, cfg.Colors)
-	ui.InitTypography(fonts.Regular)
+	ui.InitTypography(fonts.Regular, cfg.UIFontFamily, cfg.UIMonoFontFamily, cfg.UIFontSize, cfg.UIMonoFontSize)
 
 	opacity := clampOpacity(cfg.BackgroundOpacity)
 	bgColor := bgColorWithOpacity(opacity)
@@ -137,12 +149,26 @@ func New(cfg config.Config, fonts terminal.FontSet, reloadFont func(string, int)
 
 	vaultPath, _ := vault.DefaultPath()
 
+	var fontStyles []string
+	if listFontStyles != nil {
+		fontStyles = listFontStyles(cfg.FontFamily)
+	}
+	if len(fontStyles) == 0 {
+		fontStyles = []string{"Regular"}
+	}
+
 	application := &App{
-		cfg:                cfg,
-		font:               font,
-		fonts:              fonts,
-		reloadFont:         reloadFont,
-		availableFonts:     availableFonts,
+		cfg:                 cfg,
+		font:                font,
+		fonts:               fonts,
+		reloadFont:          reloadFont,
+		listFontStyles:      listFontStyles,
+		availableFonts:      availableFonts,
+		availableFontStyles: fontStyles,
+		appliedUIFontFamily: cfg.UIFontFamily,
+		appliedUIMonoFamily: cfg.UIMonoFontFamily,
+		appliedUIFontSize:   cfg.UIFontSize,
+		appliedUIMonoFontSize: cfg.UIMonoFontSize,
 		defaultFontSize:    cfg.FontSize,
 		charWidth:          charWidth,
 		charHeight:         charHeight,
@@ -172,6 +198,11 @@ func New(cfg config.Config, fonts terminal.FontSet, reloadFont func(string, int)
 		sb.SetConfigWidth(config.ClampSidebarWidth(cfg.SidebarWidth))
 		sb.SetDefaultState(cfg.SidebarDefaultState)
 		sb.SetPosition(cfg.SidebarPosition)
+		if cfg.SidebarOpacity != nil {
+			sb.SetOpacity(*cfg.SidebarOpacity)
+		} else {
+			sb.SetOpacity(-1)
+		}
 		if application.window.csdActive {
 			sb.SetTopOffset(ui.TitleBarHeight)
 		}
@@ -187,6 +218,7 @@ func New(cfg config.Config, fonts terminal.FontSet, reloadFont func(string, int)
 	if err := application.spawnPane("", "", false); err != nil {
 		return nil, err
 	}
+	application.syncRegionShaders()
 	return application, nil
 }
 
@@ -530,6 +562,7 @@ func (app *App) Close() {
 	for _, pane := range app.panes {
 		pane.instance.Close()
 	}
+	app.releaseRegionShaders()
 	ui.Typography.Unload()
 	app.pipeline.Close()
 }

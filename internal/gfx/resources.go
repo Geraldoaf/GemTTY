@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/draw"
 	"image/png"
+	"math"
 	"path/filepath"
 	"strings"
 )
@@ -267,23 +268,43 @@ func DrawTextEx(font Font, text string, position Vector2, fontSize float32, spac
 	}
 	dst := ensureGlyphScratch(len(text))
 	fc := toFlangeColor(tint)
+	posX := float32(math.Round(float64(position.X)))
 	baselineY := position.Y + fontSize*0.85
+	lineH := fontSize * 1.2
 
 	var n uint32
 	if h, ok := resolveFontHandle(font, fontSize); ok {
 		if ascent, descent, lineHeight, okM := g.ctx.FontMetrics(h); okM && ascent > 0 && ascent <= fontSize*1.5 && lineHeight > 0 && lineHeight <= fontSize*2.0 {
 			_ = descent
+			lineH = lineHeight
 			baselineY = position.Y + lineHeight*0.5 + fontSize*0.32
 		}
+		baselineY = float32(math.Round(float64(baselineY)))
 		if spacing != 0 {
-			n = g.ctx.ShapeTextFontEx(h, text, position.X, baselineY, fc, flange.TextStyle{LetterSpacing: spacing}, dst)
+			n = g.ctx.ShapeTextFontEx(h, text, posX, baselineY, fc, flange.TextStyle{LetterSpacing: spacing}, dst)
 		} else {
-			n = g.ctx.ShapeTextFont(h, text, position.X, baselineY, fc, dst)
+			n = g.ctx.ShapeTextFont(h, text, posX, baselineY, fc, dst)
 		}
 	} else {
-		n = g.ctx.ShapeText(text, position.X, baselineY, fc, dst)
+		baselineY = float32(math.Round(float64(baselineY)))
+		n = g.ctx.ShapeText(text, posX, baselineY, fc, dst)
 	}
 	if n > 0 {
+		maxDim := fontSize * 1.05
+		for i := uint32(0); i < n; i++ {
+			if dst[i].UV.X >= 2.0 && dst[i].Bounds.W > 0 && dst[i].Bounds.H > 0 {
+				if dst[i].Bounds.W > maxDim || dst[i].Bounds.H > maxDim {
+					maxSide := dst[i].Bounds.W
+					if dst[i].Bounds.H > maxSide {
+						maxSide = dst[i].Bounds.H
+					}
+					scale := maxDim / maxSide
+					dst[i].Bounds.W *= scale
+					dst[i].Bounds.H *= scale
+					dst[i].Bounds.Y = float32(math.Round(float64(position.Y + (lineH-dst[i].Bounds.H)*0.5)))
+				}
+			}
+		}
 		pushGlyphs(dst[:n], currentClipID())
 	}
 }

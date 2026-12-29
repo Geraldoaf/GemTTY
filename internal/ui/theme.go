@@ -17,9 +17,13 @@ var Theme = struct {
 	Surface0     rl.Color
 	Surface1     rl.Color
 	Surface2     rl.Color
-	BorderSubtle rl.Color
-	BorderFocus  rl.Color
-	Accent       rl.Color
+	BorderSubtle   rl.Color
+	BorderFocus    rl.Color
+	WindowBorder   rl.Color
+	TerminalBorder rl.Color
+	ButtonBorder   rl.Color
+	PaneGap        rl.Color
+	Accent         rl.Color
 	AccentSoft   rl.Color
 	TextPrimary  rl.Color
 	TextMuted    rl.Color
@@ -150,7 +154,7 @@ func DrawCard(rect rl.Rectangle, roundness float32) {
 func DrawButton(font rl.Font, rect rl.Rectangle, label string, primary, hovered bool) bool {
 	bg := WithUIOpacity(Theme.SurfaceContainerHigh)
 	fg := Theme.TextPrimary
-	border := Theme.OutlineVariant
+	border := Theme.ButtonBorder
 	if primary {
 		bg = Theme.Primary
 		fg = Theme.OnPrimary
@@ -179,7 +183,7 @@ func DrawButton(font rl.Font, rect rl.Rectangle, label string, primary, hovered 
 
 func DrawInputBox(font rl.Font, rect rl.Rectangle, text, placeholder string, focused, masked bool) {
 	bg := WithUIOpacity(Theme.Surface)
-	border := Theme.OutlineVariant
+	border := Theme.ButtonBorder
 	thick := float32(1)
 	if focused {
 		border = Theme.Primary
@@ -323,12 +327,19 @@ func CurrentColorOverrides() config.ColorOverrides {
 		ansi[i] = FormatHexColor(c)
 	}
 	return config.ColorOverrides{
-		Background: FormatHexColor(terminal.DefaultBGColor),
-		Foreground: FormatHexColor(terminal.DefaultFGColor),
-		Sidebar:    FormatHexColor(Theme.Mantle),
-		Accent:     FormatHexColor(Theme.Accent),
-		Cursor:     FormatHexColor(terminal.CursorColor),
-		ANSI:       ansi,
+		Background:  FormatHexColor(terminal.DefaultBGColor),
+		Foreground:  FormatHexColor(terminal.DefaultFGColor),
+		UIText:      FormatHexColor(Theme.OnChromeFrame),
+		Sidebar:        FormatHexColor(Theme.Mantle),
+		Accent:         FormatHexColor(Theme.Accent),
+		Cursor:         FormatHexColor(terminal.CursorColor),
+		WindowBorder:   FormatHexColor(Theme.WindowBorder),
+		TerminalBorder: FormatHexColor(Theme.TerminalBorder),
+		ButtonBorder:   FormatHexColor(Theme.ButtonBorder),
+		BorderFocus:    FormatHexColor(Theme.BorderFocus),
+		Border:         FormatHexColor(Theme.BorderSubtle),
+		Gap:            FormatHexColor(Theme.PaneGap),
+		ANSI:           ansi,
 	}
 }
 
@@ -386,6 +397,10 @@ func ApplyTheme(name string, overrides *config.ColorOverrides) {
 	Theme.Accent = p.Accent
 	Theme.AccentSoft = rl.NewColor(p.Accent.R, p.Accent.G, p.Accent.B, 42)
 	Theme.BorderFocus = rl.NewColor(p.Accent.R, p.Accent.G, p.Accent.B, 220)
+	Theme.WindowBorder = Theme.OutlineVariant
+	Theme.TerminalBorder = Theme.OutlineVariant
+	Theme.ButtonBorder = Theme.OutlineVariant
+	Theme.PaneGap = p.Mantle
 	Theme.TextPrimary = p.Text
 	Theme.TextMuted = p.Muted
 
@@ -423,11 +438,13 @@ func ApplyTheme(name string, overrides *config.ColorOverrides) {
 			terminal.DefaultBGColor = c
 		}
 		if c, ok := ParseHexColor(ov.Foreground); ok {
+			terminal.DefaultFGColor = c
+		}
+		if c, ok := ParseHexColor(ov.UIText); ok {
 			Theme.TextPrimary = c
 			Theme.OnChromeFrame = c
 			Theme.OnQuickBar = c
 			Theme.OnPrimaryContainer = c
-			terminal.DefaultFGColor = c
 		}
 		if c, ok := ParseHexColor(ov.Sidebar); ok {
 			Theme.Mantle = c
@@ -444,6 +461,25 @@ func ApplyTheme(name string, overrides *config.ColorOverrides) {
 		}
 		if c, ok := ParseHexColor(ov.Cursor); ok {
 			terminal.CursorColor = c
+		}
+		if c, ok := ParseHexColor(ov.WindowBorder); ok {
+			Theme.WindowBorder = rl.NewColor(c.R, c.G, c.B, 180)
+		}
+		if c, ok := ParseHexColor(ov.TerminalBorder); ok {
+			Theme.TerminalBorder = rl.NewColor(c.R, c.G, c.B, 180)
+		}
+		if c, ok := ParseHexColor(ov.ButtonBorder); ok {
+			Theme.ButtonBorder = rl.NewColor(c.R, c.G, c.B, 180)
+		}
+		if c, ok := ParseHexColor(ov.BorderFocus); ok {
+			Theme.BorderFocus = rl.NewColor(c.R, c.G, c.B, 220)
+		}
+		if c, ok := ParseHexColor(ov.Border); ok {
+			Theme.BorderSubtle = c
+			Theme.OutlineVariant = rl.NewColor(c.R, c.G, c.B, 160)
+		}
+		if c, ok := ParseHexColor(ov.Gap); ok {
+			Theme.PaneGap = c
 		}
 		for i, hex := range ov.ANSI {
 			if c, ok := ParseHexColor(hex); ok {

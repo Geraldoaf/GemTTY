@@ -6,6 +6,7 @@ import (
 	"gemtty/internal/ui"
 	"math"
 	"path/filepath"
+	"strings"
 
 	rl "gemtty/internal/gfx"
 )
@@ -80,8 +81,8 @@ func (app *App) reloadShadersAndConfig() {
 	ui.ApplyTheme(app.cfg.Theme, app.cfg.Colors)
 	app.pipeline.SetClearColor(bgColorWithOpacity(app.opacity))
 	app.pipeline.SetParamOverrides(app.cfg.ShaderParams)
-	if newCfg.FontFamily != app.cfg.FontFamily || newCfg.FontSize != app.cfg.FontSize {
-		app.applyFont(newCfg.FontFamily, newCfg.FontSize)
+	if newCfg.FontFamily != app.cfg.FontFamily || newCfg.FontSize != app.cfg.FontSize || newCfg.FontWeight != app.cfg.FontWeight {
+		app.applyFont(newCfg.FontFamily, newCfg.FontSize, newCfg.FontWeight)
 	}
 	if newCfg.SessionUI != app.cfg.SessionUI {
 		app.applySessionUI(newCfg.SessionUI)
@@ -121,10 +122,10 @@ func (app *App) reloadShadersAndConfig() {
 }
 
 func (app *App) applyFontSize(newSize int) {
-	app.applyFont(app.cfg.FontFamily, newSize)
+	app.applyFont(app.cfg.FontFamily, newSize, app.cfg.FontWeight)
 }
 
-func (app *App) applyFont(family string, newSize int) {
+func (app *App) applyFont(family string, newSize int, weight string) {
 	if app.reloadFont == nil {
 		return
 	}
@@ -134,15 +135,40 @@ func (app *App) applyFont(family string, newSize int) {
 	if newSize > 42 {
 		newSize = 42
 	}
-	if family == app.cfg.FontFamily && newSize == app.cfg.FontSize {
+	weight = config.NormalizeFontWeight(weight)
+	if family != app.cfg.FontFamily && app.listFontStyles != nil {
+		styles := app.listFontStyles(family)
+		if len(styles) == 0 {
+			styles = []string{"Regular"}
+		}
+		app.availableFontStyles = styles
+		found := false
+		for _, s := range styles {
+			if strings.EqualFold(s, weight) {
+				weight = s
+				found = true
+				break
+			}
+		}
+		if !found {
+			weight = styles[0]
+		}
+	}
+	if family == app.cfg.FontFamily && newSize == app.cfg.FontSize && strings.EqualFold(weight, app.cfg.FontWeight) {
 		return
 	}
-	newFonts := app.reloadFont(family, newSize)
+	newFonts := app.reloadFont(family, newSize, weight)
 	app.fonts.Unload()
 	app.fonts = newFonts
 	app.font = newFonts.Regular
+	ui.InitTypography(newFonts.Regular, app.cfg.UIFontFamily, app.cfg.UIMonoFontFamily, app.cfg.UIFontSize, app.cfg.UIMonoFontSize)
+	app.appliedUIFontFamily = app.cfg.UIFontFamily
+	app.appliedUIMonoFamily = app.cfg.UIMonoFontFamily
+	app.appliedUIFontSize = app.cfg.UIFontSize
+	app.appliedUIMonoFontSize = app.cfg.UIMonoFontSize
 	app.cfg.FontFamily = family
 	app.cfg.FontSize = newSize
+	app.cfg.FontWeight = weight
 
 	cw, ch := measureCellMetrics(app.font, newSize)
 	if cw > 0 {
@@ -177,8 +203,14 @@ func (app *App) resetCursorAnimations() {
 
 func (app *App) adjustOpacity(delta float32) {
 	app.opacity = clampOpacity(float32(math.Round(float64(app.opacity+delta)*20) / 20))
+	app.cfg.TerminalOpacity = nil
+	app.cfg.SidebarOpacity = nil
+	app.cfg.TitlebarOpacity = nil
+	if sb, ok := app.sessionUI.(*ui.Sidebar); ok {
+		sb.SetOpacity(-1)
+	}
 	app.pipeline.SetClearColor(bgColorWithOpacity(app.opacity))
-	app.showToast(fmt.Sprintf("Opacidade: %d%%", int(math.Round(float64(app.opacity)*100))))
+	app.showToast(fmt.Sprintf("Opacidade global: %d%%", int(math.Round(float64(app.opacity)*100))))
 }
 
 func (app *App) adjustPaneGap(delta float32) {
@@ -204,6 +236,11 @@ func (app *App) applySessionUI(mode string) {
 		sb.SetConfigWidth(config.ClampSidebarWidth(app.cfg.SidebarWidth))
 		sb.SetDefaultState(app.cfg.SidebarDefaultState)
 		sb.SetPosition(app.cfg.SidebarPosition)
+		if app.cfg.SidebarOpacity != nil {
+			sb.SetOpacity(*app.cfg.SidebarOpacity)
+		} else {
+			sb.SetOpacity(-1)
+		}
 		if app.window.csdActive {
 			sb.SetTopOffset(ui.TitleBarHeight)
 		}
@@ -248,10 +285,23 @@ func (app *App) applyLiveConfig() {
 	if app.window.csdActive {
 		app.syncCSDHitTest()
 	}
+	if app.cfg.UIFontFamily != app.appliedUIFontFamily || app.cfg.UIMonoFontFamily != app.appliedUIMonoFamily || app.cfg.UIFontSize != app.appliedUIFontSize || app.cfg.UIMonoFontSize != app.appliedUIMonoFontSize {
+		ui.InitTypography(app.font, app.cfg.UIFontFamily, app.cfg.UIMonoFontFamily, app.cfg.UIFontSize, app.cfg.UIMonoFontSize)
+		app.appliedUIFontFamily = app.cfg.UIFontFamily
+		app.appliedUIMonoFamily = app.cfg.UIMonoFontFamily
+		app.appliedUIFontSize = app.cfg.UIFontSize
+		app.appliedUIMonoFontSize = app.cfg.UIMonoFontSize
+	}
+	app.syncRegionShaders()
 	if sb, ok := app.sessionUI.(*ui.Sidebar); ok {
 		sb.SetConfigWidth(app.cfg.SidebarWidth)
 		sb.SetDefaultState(app.cfg.SidebarDefaultState)
 		sb.SetPosition(app.cfg.SidebarPosition)
+		if app.cfg.SidebarOpacity != nil {
+			sb.SetOpacity(*app.cfg.SidebarOpacity)
+		} else {
+			sb.SetOpacity(-1)
+		}
 		if app.window.csdActive {
 			sb.SetTopOffset(ui.TitleBarHeight)
 		}
@@ -280,14 +330,57 @@ func (app *App) handleSettingsAction(action ui.SettingsAction) {
 		app.cycleShader(action.ShaderStep)
 	}
 	if action.SetFontFamily != nil {
-		app.applyFont(*action.SetFontFamily, app.cfg.FontSize)
+		app.applyFont(*action.SetFontFamily, app.cfg.FontSize, app.cfg.FontWeight)
+	}
+	if action.SetFontWeight != nil {
+		app.applyFont(app.cfg.FontFamily, app.cfg.FontSize, *action.SetFontWeight)
 	}
 	if action.FontSizeDelta != 0 {
 		app.adjustFontSize(action.FontSizeDelta)
 	}
+	if action.ResetAllDefaults {
+		def := config.Config{
+			FontWeight:            "Regular",
+			FontSize:              18,
+			UIFontSize:            13,
+			UIMonoFontSize:        12,
+			LineHeight:            1.0,
+			BackgroundOpacity:     0.88,
+			BlurRadius:            4.0,
+			WindowPaddingX:        10,
+			WindowPaddingY:        6,
+			WindowButtonsPosition: "right",
+			TargetFPS:             0,
+			SessionUI:             "sidebar",
+			SidebarPosition:       "left",
+			SidebarDefaultState:   "auto-hide",
+			SidebarWidth:          228,
+			PaneGap:               6,
+			PaneBorderSize:        2,
+			ScrollbackLines:       10000,
+			ScrollMultiplier:      3,
+			Bell:                  "visual",
+			Theme:                 "canario",
+			ShaderRegion:          "terminal",
+		}
+		app.cfg = def
+		app.opacity = clampOpacity(def.BackgroundOpacity)
+		ui.ApplyTheme(def.Theme, def.Colors)
+		app.pipeline.SetClearColor(bgColorWithOpacity(app.opacity))
+		app.applyFont(def.FontFamily, def.FontSize, def.FontWeight)
+		app.applyLiveConfig()
+		app.showToast("Configurações restauradas para o padrão")
+	}
 	if action.ResetKeybinds {
 		app.cfg.Keybindings = nil
 		app.showToast("Atalhos restaurados")
+	}
+	if action.SetKeybindKey != "" {
+		if app.cfg.Keybindings == nil {
+			app.cfg.Keybindings = config.DefaultKeybindings()
+		}
+		app.cfg.Keybindings[action.SetKeybindKey] = action.SetKeybindVal
+		app.showToast("Atalho atualizado: " + action.SetKeybindVal)
 	}
 	if action.ConfigChanged {
 		app.applyLiveConfig()

@@ -2,6 +2,7 @@ package ui
 
 import (
 	"math"
+	"strings"
 
 	rl "gemtty/internal/gfx"
 )
@@ -120,6 +121,65 @@ func DrawIconLayers(cx, cy, s float32, color rl.Color) {
 		d = math.Min(d, sdSegment(x, y, 0, hh*0.9+off, hw, -hh*0.2+off))
 		return d - 0.048
 	})
+}
+
+// DrawSessionActivityIcon renders a dynamic vector icon and semantic accent
+// color based on the foreground process running in a terminal session.
+func DrawSessionActivityIcon(cx, cy, s float32, proc string, fallbackColor rl.Color) {
+	switch strings.ToLower(strings.TrimSpace(proc)) {
+	case "ssh", "mosh", "scp", "sftp", "telnet", "rsync":
+		col := rl.NewColor(0x38, 0xBD, 0xF8, 255) // cyan network
+		drawCachedIcon("activity_ssh", cx, cy, s, col, func(x, y float64) float64 {
+			d := math.Abs(math.Hypot(x, y)-0.38) - 0.055
+			d = math.Min(d, sdSegment(x, y, -0.36, 0, 0.36, 0)-0.045)
+			d = math.Min(d, sdSegment(x, y, 0, -0.36, 0, 0.36)-0.045)
+			return d
+		})
+	case "nvim", "vim", "vi", "nano", "hx", "helix", "emacs", "micro", "kate", "code":
+		col := rl.NewColor(0x34, 0xD3, 0x99, 255) // emerald code
+		drawCachedIcon("activity_editor", cx, cy, s, col, func(x, y float64) float64 {
+			d := sdSegment(x, y, -0.14, -0.24, -0.38, 0)
+			d = math.Min(d, sdSegment(x, y, -0.38, 0, -0.14, 0.24))
+			d = math.Min(d, sdSegment(x, y, 0.14, -0.24, 0.38, 0))
+			d = math.Min(d, sdSegment(x, y, 0.38, 0, 0.14, 0.24))
+			return d - 0.055
+		})
+	case "git", "lazygit", "tig", "gh", "gitui":
+		col := rl.NewColor(0xFB, 0x92, 0x3C, 255) // orange git
+		drawCachedIcon("activity_git", cx, cy, s, col, func(x, y float64) float64 {
+			d := sdSegment(x, y, -0.22, -0.3, -0.22, 0.3) - 0.05
+			d = math.Min(d, sdSegment(x, y, -0.22, 0.12, 0.22, -0.16)-0.045)
+			d = math.Min(d, math.Hypot(x+0.22, y+0.3)-0.11)
+			d = math.Min(d, math.Hypot(x+0.22, y-0.3)-0.11)
+			d = math.Min(d, math.Hypot(x-0.22, y+0.16)-0.11)
+			return d
+		})
+	case "docker", "podman", "kubectl", "k9s", "helm", "compose":
+		col := rl.NewColor(0x60, 0xA5, 0xFA, 255) // blue container
+		DrawIconLayers(cx, cy, s, col)
+	case "pacman", "yay", "paru", "apt", "apt-get", "dnf", "make", "cmake", "go", "cargo", "npm", "pnpm", "yarn", "bun", "python", "python3", "node", "rustc":
+		col := rl.NewColor(0xFB, 0xBF, 0x24, 255) // amber build/pkg
+		DrawIconGear(cx, cy, s, col)
+	case "htop", "btop", "top", "nvtop", "iotop", "glances":
+		col := rl.NewColor(0xC0, 0x84, 0xFC, 255) // purple monitor
+		drawCachedIcon("activity_mon", cx, cy, s, col, func(x, y float64) float64 {
+			d := sdSegment(x, y, -0.3, 0.32, -0.3, 0.02)
+			d = math.Min(d, sdSegment(x, y, 0, 0.32, 0, -0.32))
+			d = math.Min(d, sdSegment(x, y, 0.3, 0.32, 0.3, -0.12))
+			return d - 0.065
+		})
+	default:
+		if strings.TrimSpace(proc) != "" {
+			drawCachedIcon("activity_run", cx, cy, s, Theme.Primary, func(x, y float64) float64 {
+				d := sdSegment(x, y, -0.22, -0.32, 0.3, 0)
+				d = math.Min(d, sdSegment(x, y, 0.3, 0, -0.22, 0.32))
+				d = math.Min(d, sdSegment(x, y, -0.22, 0.32, -0.22, -0.32))
+				return d - 0.055
+			})
+			return
+		}
+		DrawIconTerminal(cx, cy, s, fallbackColor)
+	}
 }
 
 const (

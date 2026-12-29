@@ -363,38 +363,123 @@ func (modal *SettingsModal) drawTerminalTab(font rl.Font, area rl.Rectangle, y f
 	return y - startY
 }
 
-func (modal *SettingsModal) drawShadersTab(font rl.Font, area rl.Rectangle, y float32, cfg *config.Config, shaderSummary string, mouse rl.Vector2, action *SettingsAction) float32 {
-	startY := y
-	x := area.X + 8
-	w := area.Width - 16
+func (modal *SettingsModal) drawShadersTab(
+	titleFont, bodyFont, labelFont, monoFont rl.Font,
+	baseX, innerW, startY float32,
+	cfg *config.Config,
+	shaderSummary string,
+	availableShaders []string,
+	mouse rl.Vector2,
+	action *SettingsAction,
+) float32 {
+	y := startY
+	rowH := float32(int(58*UIScale + 0.5))
+	rightX := baseX + innerW - 18
 
+	// Section 1: Pós-processamento
+	y = drawSettingsSectionHeader(titleFont, bodyFont, baseX, y, "Pós-processamento", "Configure uma shader global ou efeitos independentes para terminal e painel.")
+	card1 := rl.NewRectangle(baseX, y, innerW, rowH*3)
+	drawSettingsCardBg(card1)
+
+	// Row 1.1: Shader global
+	rY := card1.Y
+	drawSettingsRowText(bodyFont, baseX+18, rY, rowH, "Shader global", "Efeito principal alternado por Ctrl+Shift+S.")
 	dispShader := shaderSummary
 	if dispShader == "" {
 		dispShader = "Desligada"
 	}
-	rl.DrawTextEx(font, "Shader ativa: "+truncateLabel(dispShader, 34), rl.NewVector2(x, y+6), 14, 0, Theme.TextPrimary)
-	if drawOptionButton(font, rl.NewRectangle(x+w-150, y, 70, 28), "< Ant", false, mouse) {
-		action.ShaderStep = -1
-	}
-	if drawOptionButton(font, rl.NewRectangle(x+w-70, y, 70, 28), "Prox >", false, mouse) {
+	if drawOptionButton(labelFont, rl.NewRectangle(rightX-32, rY+(rowH-28)*0.5, 32, 28), ">", false, mouse) {
 		action.ShaderStep = 1
 	}
-	y += 46
+	shPill := rl.NewRectangle(rightX-238, rY+(rowH-28)*0.5, 200, 28)
+	shRad := roundnessForRadius(shPill, 6)
+	rl.DrawRectangleRounded(shPill, shRad, 6, WithUIOpacity(Theme.SurfaceContainerHigh))
+	rl.DrawRectangleRoundedLinesEx(shPill, shRad, 6, 1, Theme.OutlineVariant)
+	shLabel := truncateLabel(dispShader, 24)
+	shSz := rl.MeasureTextEx(monoFont, shLabel, TypeMonoSm, 0)
+	rl.DrawTextEx(monoFont, shLabel, rl.NewVector2(shPill.X+(shPill.Width-shSz.X)*0.5, shPill.Y+(shPill.Height-shSz.Y)*0.5), TypeMonoSm, 0, Theme.OnChromeFrame)
+	if drawOptionButton(labelFont, rl.NewRectangle(rightX-276, rY+(rowH-28)*0.5, 32, 28), "<", false, mouse) {
+		action.ShaderStep = -1
+	}
 
-	rl.DrawTextEx(font, "Cadeia multi-pass configurada (config.json):", rl.NewVector2(x, y), 13, 0, Theme.TextMuted)
-	y += 24
-	if len(cfg.Shaders) == 0 {
-		rl.DrawTextEx(font, "Nenhuma shader multi-pass definida.", rl.NewVector2(x+8, y), 13, 0, Theme.TextMuted)
-		y += 24
-	} else {
-		for i, sh := range cfg.Shaders {
-			rl.DrawTextEx(font, fmt.Sprintf("%d. %s", i+1, truncateLabel(sh, 54)), rl.NewVector2(x+8, y), 13, 0, Theme.TextPrimary)
-			y += 22
+	// Helper for region shader stepper rows
+	shChoices := make([]string, 0, len(availableShaders)+1)
+	shChoices = append(shChoices, "")
+	shChoices = append(shChoices, availableShaders...)
+	drawShaderPickerRow := func(title, desc string, current *string) {
+		rY += rowH
+		rl.DrawLineEx(rl.NewVector2(baseX, rY), rl.NewVector2(baseX+innerW, rY), 1, Theme.OutlineVariant)
+		drawSettingsRowText(bodyFont, baseX+18, rY, rowH, title, desc)
+		idx := 0
+		for i, name := range shChoices {
+			if name == *current {
+				idx = i
+				break
+			}
+		}
+		if drawOptionButton(labelFont, rl.NewRectangle(rightX-32, rY+(rowH-28)*0.5, 32, 28), ">", false, mouse) {
+			next := (idx + 1) % len(shChoices)
+			*current = shChoices[next]
+			action.ConfigChanged = true
+		}
+		disp := *current
+		if disp == "" {
+			disp = "Desligada"
+		}
+		pill := rl.NewRectangle(rightX-238, rY+(rowH-28)*0.5, 200, 28)
+		pRad := roundnessForRadius(pill, 6)
+		rl.DrawRectangleRounded(pill, pRad, 6, WithUIOpacity(Theme.SurfaceContainerHigh))
+		rl.DrawRectangleRoundedLinesEx(pill, pRad, 6, 1, Theme.OutlineVariant)
+		lbl := truncateLabel(disp, 24)
+		sz := rl.MeasureTextEx(monoFont, lbl, TypeMonoSm, 0)
+		rl.DrawTextEx(monoFont, lbl, rl.NewVector2(pill.X+(pill.Width-sz.X)*0.5, pill.Y+(pill.Height-sz.Y)*0.5), TypeMonoSm, 0, Theme.OnChromeFrame)
+		if drawOptionButton(labelFont, rl.NewRectangle(rightX-276, rY+(rowH-28)*0.5, 32, 28), "<", false, mouse) {
+			next := (idx - 1 + len(shChoices)) % len(shChoices)
+			*current = shChoices[next]
+			action.ConfigChanged = true
 		}
 	}
-	y += 16
-	rl.DrawTextEx(font, "Dica: Ctrl+Shift+S alterna shaders; Ctrl+Shift+R recarrega.", rl.NewVector2(x, y), 12, 0, Theme.TextMuted)
-	y += 24
+
+	// Row 1.3: Shader do terminal
+	drawShaderPickerRow("Shader do terminal", "Aplica um efeito exclusivo na área do terminal.", &cfg.TerminalShader)
+
+	// Row 1.4: Shader do painel (barra lateral)
+	drawShaderPickerRow("Shader do painel", "Aplica um efeito exclusivo na barra lateral.", &cfg.SidebarShader)
+	y = card1.Y + card1.Height + 24
+
+	// Section 2: Cadeia multi-pass
+	y = drawSettingsSectionHeader(titleFont, bodyFont, baseX, y, "Cadeia multi-pass", "Shaders configuradas em config.json (Ctrl+Shift+S alterna · Ctrl+Shift+R recarrega).")
+	if len(cfg.Shaders) == 0 {
+		const emptyH = float32(52)
+		card2 := rl.NewRectangle(baseX, y, innerW, emptyH)
+		drawSettingsCardBg(card2)
+		msg := "Nenhuma shader multi-pass definida em config.json."
+		mSz := rl.MeasureTextEx(bodyFont, msg, TypeBodySm, 0)
+		rl.DrawTextEx(bodyFont, msg, rl.NewVector2(baseX+18, card2.Y+(emptyH-mSz.Y)*0.5), TypeBodySm, 0, Theme.OnChromeMuted)
+		y = card2.Y + card2.Height
+	} else {
+		const passRowH = float32(46)
+		card2 := rl.NewRectangle(baseX, y, innerW, passRowH*float32(len(cfg.Shaders)))
+		drawSettingsCardBg(card2)
+		for i, sh := range cfg.Shaders {
+			rowY := card2.Y + float32(i)*passRowH
+			if i > 0 {
+				rl.DrawLineEx(rl.NewVector2(baseX, rowY), rl.NewVector2(baseX+innerW, rowY), 1, Theme.OutlineVariant)
+			}
+			badge := rl.NewRectangle(baseX+18, rowY+(passRowH-24)*0.5, 24, 24)
+			bRad := roundnessForRadius(badge, 6)
+			rl.DrawRectangleRounded(badge, bRad, 6, WithUIOpacity(Theme.SurfaceContainerHigh))
+			rl.DrawRectangleRoundedLinesEx(badge, bRad, 6, 1, Theme.OutlineVariant)
+			numTxt := fmt.Sprintf("%d", i+1)
+			nSz := rl.MeasureTextEx(monoFont, numTxt, TypeMonoSm, 0)
+			rl.DrawTextEx(monoFont, numTxt, rl.NewVector2(badge.X+(badge.Width-nSz.X)*0.5, badge.Y+(badge.Height-nSz.Y)*0.5), TypeMonoSm, 0, Theme.OnChromeMuted)
+
+			name := truncateLabel(sh, 64)
+			nameSz := rl.MeasureTextEx(monoFont, name, TypeMonoSm, 0)
+			rl.DrawTextEx(monoFont, name, rl.NewVector2(badge.X+badge.Width+12, rowY+(passRowH-nameSz.Y)*0.5), TypeMonoSm, 0, Theme.OnChromeFrame)
+		}
+		y = card2.Y + card2.Height
+	}
 
 	return y - startY
 }
@@ -494,7 +579,7 @@ func (modal *SettingsModal) drawKeybindsEnvTab(
 	action *SettingsAction,
 ) float32 {
 	y := startY
-	const rowH = float32(54)
+	rowH := float32(int(54*UIScale + 0.5))
 
 	// Section 1: Atalhos de teclado
 	headerY := y
@@ -537,12 +622,33 @@ func (modal *SettingsModal) drawKeybindsEnvTab(
 		if i > 0 {
 			rl.DrawLineEx(rl.NewVector2(baseX, rY), rl.NewVector2(baseX+innerW, rY), 1, Theme.OutlineVariant)
 		}
+		rowRect := rl.NewRectangle(baseX, rY, innerW, rowH)
+		hoveredRow := rl.CheckCollisionPointRec(mouse, rowRect)
+		isRecording := modal.RecordingKeybind == k
+		if isRecording {
+			rl.DrawRectangleRec(rowRect, WithUIOpacity(Theme.PrimaryContainer))
+		} else if hoveredRow {
+			rl.DrawRectangleRec(rowRect, WithUIOpacity(Theme.ChromeHover))
+		}
 		if m, ok := metaMap[k]; ok {
 			drawSettingsRowText(bodyFont, baseX+18, rY, rowH, m.title, m.desc)
 		} else {
 			drawSettingsRowText(bodyFont, baseX+18, rY, rowH, k, "Atalho personalizado em config.json.")
 		}
-		drawKeycapsRight(monoFont, rightX, rY, rowH, merged[k])
+		if isRecording {
+			recRect := rl.NewRectangle(rightX-176, rY+(rowH-26)*0.5, 176, 26)
+			recRad := roundnessForRadius(recRect, 6)
+			rl.DrawRectangleRounded(recRect, recRad, 6, Theme.Surface)
+			rl.DrawRectangleRoundedLinesEx(recRect, recRad, 6, 1.5, Theme.Primary)
+			msg := "Pressione as teclas..."
+			mSz := rl.MeasureTextEx(monoFont, msg, TypeMonoSm, 0)
+			rl.DrawTextEx(monoFont, msg, rl.NewVector2(recRect.X+(recRect.Width-mSz.X)*0.5, recRect.Y+(recRect.Height-mSz.Y)*0.5), TypeMonoSm, 0, Theme.Primary)
+		} else {
+			drawKeycapsRight(monoFont, rightX, rY, rowH, merged[k])
+		}
+		if hoveredRow && rl.IsMouseButtonPressed(rl.MouseLeftButton) {
+			modal.RecordingKeybind = k
+		}
 	}
 	y = card1.Y + card1.Height + 26
 
@@ -598,84 +704,126 @@ func (modal *SettingsModal) drawColorsTab(
 	action *SettingsAction,
 ) float32 {
 	y := startY
-	const rowH = float32(54)
+	rowH := float32(int(54*UIScale + 0.5))
 	rightX := baseX + innerW - 18
 
-	// Section 1: Tema e cores principais
-	y = drawSettingsSectionHeader(titleFont, bodyFont, baseX, y, "Tema e cores principais", "Personalize a paleta ativa ou alterne entre os temas disponíveis.")
-
 	ov := CurrentColorOverrides()
-	fields := []struct {
-		id    string
-		title string
-		desc  string
-		hex   string
-	}{
-		{"bg", "Fundo", "Cor de fundo principal do buffer do terminal.", ov.Background},
-		{"fg", "Texto", "Cor padrão dos caracteres no terminal.", ov.Foreground},
-		{"sidebar", "Barra lateral", "Fundo da moldura e da barra lateral.", ov.Sidebar},
-		{"accent", "Destaque", "Cor de ênfase usada em seleções e controles ativos.", ov.Accent},
-		{"cursor", "Cursor", "Cor do cursor ativo no shell.", ov.Cursor},
+	drawColorFieldRow := func(rY float32, id, title, desc, hex string) {
+		drawSettingsRowText(bodyFont, baseX+18, rY, rowH, title, desc)
+
+		inp := rl.NewRectangle(rightX-116, rY+(rowH-28)*0.5, 116, 28)
+		sw := rl.NewRectangle(inp.X-34, rY+(rowH-24)*0.5, 24, 24)
+		swR := roundnessForRadius(sw, 6)
+		if c, ok := ParseHexColor(hex); ok {
+			rl.DrawRectangleRounded(sw, swR, 6, c)
+		}
+		rl.DrawRectangleRoundedLinesEx(sw, swR, 6, 1, Theme.OutlineVariant)
+
+		focused := modal.EditingField == id
+		val := hex
+		if focused {
+			val = modal.HexInput
+		}
+		DrawInputBox(monoFont, inp, val, "#RRGGBB", focused, false)
+		if rl.IsMouseButtonPressed(rl.MouseLeftButton) {
+			if rl.CheckCollisionPointRec(mouse, sw) {
+				modal.openColorPicker(id, title, hex)
+			} else if rl.CheckCollisionPointRec(mouse, inp) {
+				modal.EditingField = id
+				modal.HexInput = hex
+			}
+		}
 	}
 
-	card1 := rl.NewRectangle(baseX, y, innerW, rowH*float32(1+len(fields)))
-	drawSettingsCardBg(card1)
-
-	// Row 1.1: Tema ativo
-	rY := card1.Y
-	drawSettingsRowText(bodyFont, baseX+18, rY, rowH, "Tema ativo", "Paleta base carregada antes das customizações.")
-	if drawOptionButton(labelFont, rl.NewRectangle(rightX-32, rY+13, 32, 28), ">", false, mouse) {
+	// Section 1: Tema base
+	y = drawSettingsSectionHeader(titleFont, bodyFont, baseX, y, "Tema base", "Paleta inicial carregada antes das customizações manuais.")
+	cardTheme := rl.NewRectangle(baseX, y, innerW, rowH)
+	drawSettingsCardBg(cardTheme)
+	rY := cardTheme.Y
+	drawSettingsRowText(bodyFont, baseX+18, rY, rowH, "Tema ativo", "Alterne entre os temas embutidos e seus temas salvos.")
+	if drawOptionButton(labelFont, rl.NewRectangle(rightX-32, rY+(rowH-28)*0.5, 32, 28), ">", false, mouse) {
 		action.ThemeStep = 1
 		modal.EditingField = ""
 	}
-	themePill := rl.NewRectangle(rightX-162, rY+13, 124, 28)
+	themePill := rl.NewRectangle(rightX-162, rY+(rowH-28)*0.5, 124, 28)
 	tPr := roundnessForRadius(themePill, 6)
 	rl.DrawRectangleRounded(themePill, tPr, 6, WithUIOpacity(Theme.SurfaceContainerHigh))
 	rl.DrawRectangleRoundedLinesEx(themePill, tPr, 6, 1, Theme.OutlineVariant)
 	tSz := rl.MeasureTextEx(monoFont, themeName, TypeMonoSm, 0)
 	rl.DrawTextEx(monoFont, themeName, rl.NewVector2(themePill.X+(themePill.Width-tSz.X)*0.5, themePill.Y+(themePill.Height-tSz.Y)*0.5), TypeMonoSm, 0, Theme.OnChromeFrame)
-	if drawOptionButton(labelFont, rl.NewRectangle(rightX-200, rY+13, 32, 28), "<", false, mouse) {
+	if drawOptionButton(labelFont, rl.NewRectangle(rightX-200, rY+(rowH-28)*0.5, 32, 28), "<", false, mouse) {
 		action.ThemeStep = -1
 		modal.EditingField = ""
 	}
+	y = cardTheme.Y + cardTheme.Height + 24
 
-	// Rows 1.2–1.6: Core color overrides
-	for _, f := range fields {
-		rY += rowH
-		rl.DrawLineEx(rl.NewVector2(baseX, rY), rl.NewVector2(baseX+innerW, rY), 1, Theme.OutlineVariant)
-		drawSettingsRowText(bodyFont, baseX+18, rY, rowH, f.title, f.desc)
-
-		inp := rl.NewRectangle(rightX-116, rY+13, 116, 28)
-		sw := rl.NewRectangle(inp.X-34, rY+15, 24, 24)
-		swR := roundnessForRadius(sw, 6)
-		if c, ok := ParseHexColor(f.hex); ok {
-			rl.DrawRectangleRounded(sw, swR, 6, c)
-		}
-		rl.DrawRectangleRoundedLinesEx(sw, swR, 6, 1, Theme.OutlineVariant)
-
-		focused := modal.EditingField == f.id
-		val := f.hex
-		if focused {
-			val = modal.HexInput
-		}
-		DrawInputBox(monoFont, inp, val, "#RRGGBB", focused, false)
-		if rl.IsMouseButtonPressed(rl.MouseLeftButton) && (rl.CheckCollisionPointRec(mouse, inp) || rl.CheckCollisionPointRec(mouse, sw)) {
-			modal.EditingField = f.id
-			modal.HexInput = f.hex
-		}
+	// Section 2: Terminal
+	y = drawSettingsSectionHeader(titleFont, bodyFont, baseX, y, "Terminal", "Cores principais do buffer de texto e do cursor do shell.")
+	termFields := []struct{ id, title, desc, hex string }{
+		{"bg", "Fundo do terminal", "Cor de fundo principal do buffer do shell.", ov.Background},
+		{"fg", "Texto do terminal", "Cor padrão dos caracteres no buffer do shell.", ov.Foreground},
+		{"cursor", "Cursor", "Cor do cursor ativo no shell.", ov.Cursor},
 	}
-	y = card1.Y + card1.Height + 26
+	cardTerm := rl.NewRectangle(baseX, y, innerW, rowH*float32(len(termFields)))
+	drawSettingsCardBg(cardTerm)
+	for i, f := range termFields {
+		rowY := cardTerm.Y + float32(i)*rowH
+		if i > 0 {
+			rl.DrawLineEx(rl.NewVector2(baseX, rowY), rl.NewVector2(baseX+innerW, rowY), 1, Theme.OutlineVariant)
+		}
+		drawColorFieldRow(rowY, f.id, f.title, f.desc, f.hex)
+	}
+	y = cardTerm.Y + cardTerm.Height + 24
 
-	// Section 2: Paleta ANSI (0–15)
+	// Section 3: Interface
+	y = drawSettingsSectionHeader(titleFont, bodyFont, baseX, y, "Interface", "Personalize o fundo da barra lateral, textos e cor de destaque.")
+	uiFields := []struct{ id, title, desc, hex string }{
+		{"sidebar", "Barra lateral e moldura", "Fundo da moldura externa e da barra lateral.", ov.Sidebar},
+		{"ui_text", "Texto da interface", "Cor dos textos em menus, barra lateral e botões.", ov.UIText},
+		{"accent", "Destaque", "Cor de ênfase em seleções, botões primários e controles ativos.", ov.Accent},
+	}
+	cardUI := rl.NewRectangle(baseX, y, innerW, rowH*float32(len(uiFields)))
+	drawSettingsCardBg(cardUI)
+	for i, f := range uiFields {
+		rowY := cardUI.Y + float32(i)*rowH
+		if i > 0 {
+			rl.DrawLineEx(rl.NewVector2(baseX, rowY), rl.NewVector2(baseX+innerW, rowY), 1, Theme.OutlineVariant)
+		}
+		drawColorFieldRow(rowY, f.id, f.title, f.desc, f.hex)
+	}
+	y = cardUI.Y + cardUI.Height + 24
+
+	// Section 4: Bordas e painéis
+	y = drawSettingsSectionHeader(titleFont, bodyFont, baseX, y, "Bordas e painéis", "Cores independentes para janela, terminal, botões, divisórias e gaps.")
+	borderFields := []struct{ id, title, desc, hex string }{
+		{"window_border", "Borda da janela", "Contorno externo da janela no modo Flange (CSD).", ov.WindowBorder},
+		{"terminal_border", "Borda do terminal", "Contorno da área do terminal e painéis inativos.", ov.TerminalBorder},
+		{"button_border", "Borda dos botões", "Contorno de botões secundários e campos de texto.", ov.ButtonBorder},
+		{"border_focus", "Borda do painel ativo", "Contorno ao redor do painel focado em tiling.", ov.BorderFocus},
+		{"border", "Divisórias e cards", "Cor de cards e linhas divisórias da interface.", ov.Border},
+		{"gap", "Cor dos gaps (tiling)", "Cor de preenchimento do espaço entre painéis divididos.", ov.Gap},
+	}
+	cardBorders := rl.NewRectangle(baseX, y, innerW, rowH*float32(len(borderFields)))
+	drawSettingsCardBg(cardBorders)
+	for i, f := range borderFields {
+		rowY := cardBorders.Y + float32(i)*rowH
+		if i > 0 {
+			rl.DrawLineEx(rl.NewVector2(baseX, rowY), rl.NewVector2(baseX+innerW, rowY), 1, Theme.OutlineVariant)
+		}
+		drawColorFieldRow(rowY, f.id, f.title, f.desc, f.hex)
+	}
+	y = cardBorders.Y + cardBorders.Height + 24
+
+	// Section 5: Paleta ANSI (0–15)
 	y = drawSettingsSectionHeader(titleFont, bodyFont, baseX, y, "Paleta ANSI (0–15)", "Selecione uma cor da paleta para ajustar seu código hexadecimal.")
 	const ansiCardH = float32(96)
-	card2 := rl.NewRectangle(baseX, y, innerW, ansiCardH)
-	drawSettingsCardBg(card2)
+	cardANSI := rl.NewRectangle(baseX, y, innerW, ansiCardH)
+	drawSettingsCardBg(cardANSI)
 
 	const swW = float32(32)
 	const swH = float32(24)
 	const swGap = float32(8)
-	gridY := card2.Y + (ansiCardH-(swH*2+swGap))*0.5
+	gridY := cardANSI.Y + (ansiCardH-(swH*2+swGap))*0.5
 	for i := 0; i < 16; i++ {
 		col := i % 8
 		row := i / 8
@@ -691,18 +839,17 @@ func (modal *SettingsModal) drawColorsTab(
 		}
 		if rl.IsMouseButtonPressed(rl.MouseLeftButton) && rl.CheckCollisionPointRec(mouse, sw) {
 			modal.SelectedANSI = i
-			modal.EditingField = fmt.Sprintf("ansi:%d", i)
-			modal.HexInput = ov.ANSI[i]
+			modal.openColorPicker(fmt.Sprintf("ansi:%d", i), fmt.Sprintf("ANSI %d", i), ov.ANSI[i])
 		}
 	}
 
 	ansiFieldID := fmt.Sprintf("ansi:%d", modal.SelectedANSI)
 	ansiLabel := fmt.Sprintf("ANSI %d", modal.SelectedANSI)
 	ansiLblSz := rl.MeasureTextEx(monoFont, ansiLabel, TypeMonoSm, 0)
-	ansiInp := rl.NewRectangle(rightX-116, card2.Y+42, 116, 28)
-	ansiSw := rl.NewRectangle(ansiInp.X-34, card2.Y+44, 24, 24)
+	ansiInp := rl.NewRectangle(rightX-116, cardANSI.Y+42, 116, 28)
+	ansiSw := rl.NewRectangle(ansiInp.X-34, cardANSI.Y+44, 24, 24)
 	ansiSwR := roundnessForRadius(ansiSw, 6)
-	rl.DrawTextEx(monoFont, ansiLabel, rl.NewVector2(rightX-ansiLblSz.X, card2.Y+20), TypeMonoSm, 0, Theme.OnChromeMuted)
+	rl.DrawTextEx(monoFont, ansiLabel, rl.NewVector2(rightX-ansiLblSz.X, cardANSI.Y+20), TypeMonoSm, 0, Theme.OnChromeMuted)
 	if c, ok := ParseHexColor(ov.ANSI[modal.SelectedANSI]); ok {
 		rl.DrawRectangleRounded(ansiSw, ansiSwR, 6, c)
 	}
@@ -714,21 +861,25 @@ func (modal *SettingsModal) drawColorsTab(
 		ansiVal = modal.HexInput
 	}
 	DrawInputBox(monoFont, ansiInp, ansiVal, "#RRGGBB", ansiFocused, false)
-	if rl.IsMouseButtonPressed(rl.MouseLeftButton) && (rl.CheckCollisionPointRec(mouse, ansiInp) || rl.CheckCollisionPointRec(mouse, ansiSw)) {
-		modal.EditingField = ansiFieldID
-		modal.HexInput = ov.ANSI[modal.SelectedANSI]
+	if rl.IsMouseButtonPressed(rl.MouseLeftButton) {
+		if rl.CheckCollisionPointRec(mouse, ansiSw) {
+			modal.openColorPicker(ansiFieldID, ansiLabel, ov.ANSI[modal.SelectedANSI])
+		} else if rl.CheckCollisionPointRec(mouse, ansiInp) {
+			modal.EditingField = ansiFieldID
+			modal.HexInput = ov.ANSI[modal.SelectedANSI]
+		}
 	}
-	y = card2.Y + card2.Height + 26
+	y = cardANSI.Y + cardANSI.Height + 24
 
-	// Section 3: Salvar como tema
+	// Section 5: Salvar como tema
 	y = drawSettingsSectionHeader(titleFont, bodyFont, baseX, y, "Salvar como tema", "Exporta as cores atuais como um novo tema reutilizável.")
 	const saveCardH = float32(62)
-	card3 := rl.NewRectangle(baseX, y, innerW, saveCardH)
-	drawSettingsCardBg(card3)
+	cardSave := rl.NewRectangle(baseX, y, innerW, saveCardH)
+	drawSettingsCardBg(cardSave)
 
 	const saveBtnW = float32(128)
-	saveThemeBtn := rl.NewRectangle(rightX-saveBtnW, card3.Y+(saveCardH-32)*0.5, saveBtnW, 32)
-	nameRect := rl.NewRectangle(baseX+18, card3.Y+(saveCardH-32)*0.5, saveThemeBtn.X-(baseX+18)-12, 32)
+	saveThemeBtn := rl.NewRectangle(rightX-saveBtnW, cardSave.Y+(saveCardH-32)*0.5, saveBtnW, 32)
+	nameRect := rl.NewRectangle(baseX+18, cardSave.Y+(saveCardH-32)*0.5, saveThemeBtn.X-(baseX+18)-12, 32)
 	DrawInputBox(bodyFont, nameRect, modal.ThemeNameInput, "Nome do novo tema...", modal.EditingField == "theme_name", false)
 	if rl.IsMouseButtonPressed(rl.MouseLeftButton) && rl.CheckCollisionPointRec(mouse, nameRect) {
 		modal.EditingField = "theme_name"
@@ -741,7 +892,7 @@ func (modal *SettingsModal) drawColorsTab(
 			modal.EditingField = ""
 		}
 	}
-	y = card3.Y + card3.Height
+	y = cardSave.Y + cardSave.Height
 
 	return y - startY
 }

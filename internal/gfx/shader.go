@@ -402,3 +402,39 @@ func SetShaderChain(shaders []Shader) {
 }
 
 func EndShaderMode() {}
+
+var (
+	postEffects     = make(map[uint32]flange.Handle)
+	nextPostEffect  uint32 = 1
+)
+
+// CreatePostEffectFromShader compiles/registers a standalone flange post-effect
+// handle from an already loaded Shader, suitable for BeginPostRegionWithEffect.
+func CreatePostEffectFromShader(s Shader) uint32 {
+	if g.ctx == nil || s.ID == 0 {
+		return 0
+	}
+	se, ok := g.shaders[s.ID]
+	if !ok || len(se.spv) == 0 {
+		return 0
+	}
+	h, err := g.ctx.CreatePostEffectSPV(se.spv)
+	if err != nil {
+		return 0
+	}
+	id := nextPostEffect
+	nextPostEffect++
+	postEffects[id] = h
+	return id
+}
+
+// DestroyPostEffect releases a standalone post-effect handle created with CreatePostEffectFromShader.
+func DestroyPostEffect(id uint32) {
+	if g.ctx == nil || id == 0 {
+		return
+	}
+	if h, ok := postEffects[id]; ok {
+		g.ctx.DestroyPostEffect(h)
+		delete(postEffects, id)
+	}
+}

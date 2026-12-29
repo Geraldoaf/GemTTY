@@ -10,10 +10,19 @@ const TitleBarHeight = float32(34)
 // DrawTitleBar renders a minimal client-side decoration (CSD) title bar using
 // libflange window controls, with buttons positioned on the left or right.
 // Returns true if the user clicked the close button.
-func DrawTitleBar(font rl.Font, title, buttonsPosition string) bool {
+func DrawTitleBar(font rl.Font, title, buttonsPosition string, bgOpacity float32) bool {
 	screenW := float32(rl.GetScreenWidth())
 	mouse := rl.GetMousePosition()
 	labelFont := FontOr(Typography.Label, font)
+
+	if bgOpacity >= 0 {
+		if bgOpacity > 1 {
+			bgOpacity = 1
+		}
+		tbBG := Theme.ChromeFrame
+		tbBG.A = uint8(bgOpacity * 255)
+		rl.DrawRectangleRec(rl.NewRectangle(0, 0, screenW, TitleBarHeight), tbBG)
+	}
 
 	// Centered window title
 	tSz := rl.MeasureTextEx(labelFont, title, TypeLabelSm, TrackLabelSm)
@@ -38,7 +47,7 @@ func DrawTitleBar(font rl.Font, title, buttonsPosition string) bool {
 	const btnH = float32(26)
 	btnY := (TitleBarHeight - btnH) * 0.5
 
-	drawControl := func(rect rl.Rectangle, glyph string, isClose bool) bool {
+	drawControl := func(rect rl.Rectangle, kind string, isClose bool) bool {
 		hovered := rl.CheckCollisionPointRec(mouse, rect)
 		fg := Theme.OnChromeMuted
 		if hovered {
@@ -50,15 +59,16 @@ func DrawTitleBar(font rl.Font, title, buttonsPosition string) bool {
 			}
 			rl.DrawRectangleRounded(rect, roundnessForRadius(rect, 6), 6, bg)
 		}
-		gSz := rl.MeasureTextEx(labelFont, glyph, TypeBodyMd, 0)
-		rl.DrawTextEx(
-			labelFont,
-			glyph,
-			rl.NewVector2(rect.X+(rect.Width-gSz.X)*0.5, rect.Y+(rect.Height-gSz.Y)*0.5),
-			TypeBodyMd,
-			0,
-			fg,
-		)
+		cx := rect.X + rect.Width*0.5
+		cy := rect.Y + rect.Height*0.5
+		switch kind {
+		case "min":
+			rl.DrawLineEx(rl.NewVector2(cx-5, cy), rl.NewVector2(cx+5, cy), 1.4, fg)
+		case "max":
+			rl.DrawRectangleLinesEx(rl.NewRectangle(cx-4.5, cy-4.5, 9, 9), 1.3, fg)
+		case "close":
+			DrawIconClose(cx, cy, 9, fg)
+		}
 		return hovered && rl.IsMouseButtonPressed(rl.MouseLeftButton)
 	}
 
@@ -69,13 +79,13 @@ func DrawTitleBar(font rl.Font, title, buttonsPosition string) bool {
 		minRect := rl.NewRectangle(closeRect.X+btnW+2, btnY, btnW, btnH)
 		maxRect := rl.NewRectangle(minRect.X+btnW+2, btnY, btnW, btnH)
 
-		if drawControl(closeRect, "x", true) {
+		if drawControl(closeRect, "close", true) {
 			closeRequested = true
 		}
-		if drawControl(minRect, "-", false) {
+		if drawControl(minRect, "min", false) {
 			rl.MinimizeWindow()
 		}
-		if drawControl(maxRect, "□", false) {
+		if drawControl(maxRect, "max", false) {
 			rl.ToggleMaximizeWindow()
 		}
 	} else {
@@ -84,13 +94,13 @@ func DrawTitleBar(font rl.Font, title, buttonsPosition string) bool {
 		maxRect := rl.NewRectangle(closeRect.X-btnW-2, btnY, btnW, btnH)
 		minRect := rl.NewRectangle(maxRect.X-btnW-2, btnY, btnW, btnH)
 
-		if drawControl(minRect, "-", false) {
+		if drawControl(minRect, "min", false) {
 			rl.MinimizeWindow()
 		}
-		if drawControl(maxRect, "□", false) {
+		if drawControl(maxRect, "max", false) {
 			rl.ToggleMaximizeWindow()
 		}
-		if drawControl(closeRect, "x", true) {
+		if drawControl(closeRect, "close", true) {
 			closeRequested = true
 		}
 	}

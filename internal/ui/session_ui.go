@@ -10,12 +10,19 @@ type SessionItem struct {
 	CustomGroupName string
 	Ungrouped       bool
 	IsBusy          bool
+	Process         string
 	ProgressState   int
 	ProgressValue   int
 }
 
+type CustomGroupInfo struct {
+	Key  string
+	Name string
+}
+
 type DrawState struct {
 	Items            []SessionItem
+	CustomGroups     []CustomGroupInfo
 	ActivePaneID     int
 	Opacity          float32
 	TiledGroups      map[string]bool

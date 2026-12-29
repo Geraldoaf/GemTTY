@@ -18,6 +18,7 @@ type SettingsAction struct {
 	OpacityDelta    float32
 	ShaderStep      int
 	SetFontFamily   *string
+	SetFontWeight   *string
 	FontSizeDelta   int
 	ThemeStep       int
 	GapDelta        float32
@@ -27,8 +28,11 @@ type SettingsAction struct {
 	SetShell        *string
 	ShellChanged    bool
 	ApplyColors     *config.ColorOverrides
-	SaveCustomTheme string
-	ResetKeybinds   bool
+	SaveCustomTheme  string
+	ResetKeybinds    bool
+	ResetAllDefaults bool
+	SetKeybindKey    string
+	SetKeybindVal    string
 }
 
 type SettingsModal struct {
@@ -38,10 +42,34 @@ type SettingsModal struct {
 	HexInput         string
 	ThemeNameInput   string
 	ShellInput       string
-	SelectedANSI     int
-	FontDropdownOpen bool
-	FontScrollOffset int
-	TabScroll        [6]float32
+	SelectedANSI          int
+	FontDropdownOpen      bool
+	FontScrollOffset      int
+	FontPickerTarget      string // "", "terminal", "ui", "ui_mono"
+	FontPickerSearch      string
+	FontPickerFamily      string
+	FontPickerStyle       string
+	FontPickerStyles      []string
+	FontPickerSize        int
+	FontPickerScroll      int
+	FontPickerStyleScroll int
+	FontPickerSizeScroll  int
+	previewFont           rl.Font
+	previewFamily         string
+	previewStyle          string
+	previewSize           int
+	ColorPickerField      string
+	ColorPickerTitle      string
+	ColorPickerH          float32
+	ColorPickerS          float32
+	ColorPickerV          float32
+	ColorPickerDragWheel  bool
+	ColorPickerDragVal    bool
+	HasUnsavedChanges     bool
+	RecordingKeybind      string
+	fontPickerMoveDelta   int
+	fontPickerConfirm     bool
+	TabScroll             [6]float32
 	tabMaxScroll     [6]float32
 	tabMaxKnown      [6]bool
 	toggleAnim       map[string]float32
@@ -57,12 +85,79 @@ func (modal *SettingsModal) Toggle() {
 	if !modal.IsOpen {
 		modal.EditingField = ""
 		modal.FontDropdownOpen = false
+		modal.FontPickerTarget = ""
+		modal.FontPickerSearch = ""
+		modal.unloadFontPreview()
+		modal.closeColorPicker()
+		modal.RecordingKeybind = ""
 	}
 }
 
 func (modal *SettingsModal) HandleInput() SettingsAction {
 	var action SettingsAction
-	if !modal.IsOpen || modal.EditingField == "" {
+	if !modal.IsOpen {
+		return action
+	}
+
+	if modal.RecordingKeybind != "" {
+		if rl.IsKeyPressed(rl.KeyEscape) {
+			modal.RecordingKeybind = ""
+			return action
+		}
+		if combo := captureKeyCombo(); combo != "" {
+			action.SetKeybindKey = modal.RecordingKeybind
+			action.SetKeybindVal = combo
+			action.ConfigChanged = true
+			modal.HasUnsavedChanges = true
+			modal.RecordingKeybind = ""
+		}
+		return action
+	}
+
+	if modal.FontPickerTarget != "" {
+		if rl.IsKeyPressed(rl.KeyEscape) {
+			modal.FontPickerTarget = ""
+			modal.FontPickerSearch = ""
+			modal.fontPickerMoveDelta = 0
+			modal.fontPickerConfirm = false
+			modal.unloadFontPreview()
+			return action
+		}
+		if rl.IsKeyPressed(rl.KeyUp) || rl.IsKeyPressedRepeat(rl.KeyUp) {
+			modal.fontPickerMoveDelta--
+		}
+		if rl.IsKeyPressed(rl.KeyDown) || rl.IsKeyPressedRepeat(rl.KeyDown) {
+			modal.fontPickerMoveDelta++
+		}
+		if rl.IsKeyPressed(rl.KeyEnter) || rl.IsKeyPressed(rl.KeyKpEnter) {
+			modal.fontPickerConfirm = true
+			return action
+		}
+		prev := modal.FontPickerSearch
+		if (rl.IsKeyDown(rl.KeyLeftControl) || rl.IsKeyDown(rl.KeyRightControl)) && rl.IsKeyPressed(rl.KeyV) {
+			if clip := rl.GetClipboardText(); clip != "" {
+				modal.FontPickerSearch += strings.ReplaceAll(strings.ReplaceAll(clip, "\n", ""), "\r", "")
+			}
+		} else {
+			readTypedChars(&modal.FontPickerSearch)
+		}
+		if rl.IsKeyPressed(rl.KeyBackspace) || rl.IsKeyPressedRepeat(rl.KeyBackspace) {
+			modal.FontPickerSearch = popLastRune(modal.FontPickerSearch)
+		}
+		if modal.FontPickerSearch != prev {
+			modal.FontPickerScroll = 0
+		}
+		return action
+	}
+
+	if modal.ColorPickerField != "" {
+		if rl.IsKeyPressed(rl.KeyEscape) {
+			modal.closeColorPicker()
+		}
+		return action
+	}
+
+	if modal.EditingField == "" {
 		return action
 	}
 
@@ -72,7 +167,13 @@ func (modal *SettingsModal) HandleInput() SettingsAction {
 	}
 
 	if modal.EditingField == "shell" {
-		readTypedChars(&modal.ShellInput)
+		if (rl.IsKeyDown(rl.KeyLeftControl) || rl.IsKeyDown(rl.KeyRightControl)) && rl.IsKeyPressed(rl.KeyV) {
+			if clip := rl.GetClipboardText(); clip != "" {
+				modal.ShellInput += strings.TrimSpace(clip)
+			}
+		} else {
+			readTypedChars(&modal.ShellInput)
+		}
 		if rl.IsKeyPressed(rl.KeyBackspace) || rl.IsKeyPressedRepeat(rl.KeyBackspace) {
 			modal.ShellInput = popLastRune(modal.ShellInput)
 		}
@@ -80,6 +181,7 @@ func (modal *SettingsModal) HandleInput() SettingsAction {
 			val := strings.TrimSpace(modal.ShellInput)
 			action.SetShell = &val
 			action.ShellChanged = true
+			modal.HasUnsavedChanges = true
 			modal.EditingField = ""
 		}
 		return action
@@ -90,7 +192,13 @@ func (modal *SettingsModal) HandleInput() SettingsAction {
 	}
 
 	if modal.EditingField == "theme_name" {
-		readTypedChars(&modal.ThemeNameInput)
+		if (rl.IsKeyDown(rl.KeyLeftControl) || rl.IsKeyDown(rl.KeyRightControl)) && rl.IsKeyPressed(rl.KeyV) {
+			if clip := rl.GetClipboardText(); clip != "" {
+				modal.ThemeNameInput += strings.TrimSpace(clip)
+			}
+		} else {
+			readTypedChars(&modal.ThemeNameInput)
+		}
 		if rl.IsKeyPressed(rl.KeyBackspace) || rl.IsKeyPressedRepeat(rl.KeyBackspace) {
 			modal.ThemeNameInput = popLastRune(modal.ThemeNameInput)
 		}
@@ -105,6 +213,22 @@ func (modal *SettingsModal) HandleInput() SettingsAction {
 	}
 
 	changed := false
+	if (rl.IsKeyDown(rl.KeyLeftControl) || rl.IsKeyDown(rl.KeyRightControl)) && rl.IsKeyPressed(rl.KeyV) {
+		if clip := strings.TrimSpace(rl.GetClipboardText()); clip != "" {
+			var filtered string
+			for _, ch := range clip {
+				if ch == '#' || (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F') {
+					if len(filtered) < 7 {
+						filtered += strings.ToUpper(string(ch))
+					}
+				}
+			}
+			if filtered != "" {
+				modal.HexInput = filtered
+				changed = true
+			}
+		}
+	}
 	for key := rl.GetCharPressed(); key > 0; key = rl.GetCharPressed() {
 		ch := rune(key)
 		if ch == '#' || (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F') {
@@ -129,10 +253,24 @@ func (modal *SettingsModal) HandleInput() SettingsAction {
 				ov.Background = modal.HexInput
 			case "fg":
 				ov.Foreground = modal.HexInput
+			case "ui_text":
+				ov.UIText = modal.HexInput
 			case "sidebar":
 				ov.Sidebar = modal.HexInput
 			case "accent":
 				ov.Accent = modal.HexInput
+			case "window_border":
+				ov.WindowBorder = modal.HexInput
+			case "terminal_border":
+				ov.TerminalBorder = modal.HexInput
+			case "button_border":
+				ov.ButtonBorder = modal.HexInput
+			case "border_focus":
+				ov.BorderFocus = modal.HexInput
+			case "border":
+				ov.Border = modal.HexInput
+			case "gap":
+				ov.Gap = modal.HexInput
 			case "cursor":
 				ov.Cursor = modal.HexInput
 			default:
@@ -168,7 +306,7 @@ var ghostShellSettingsTabs = []struct {
 	{5, "Atalhos"},
 }
 
-func (modal *SettingsModal) Draw(font rl.Font, bounds rl.Rectangle, cfg *config.Config, opacity float32, shaderSummary string, availableFonts []string) SettingsAction {
+func (modal *SettingsModal) Draw(font rl.Font, bounds rl.Rectangle, cfg *config.Config, opacity float32, shaderSummary string, availableFonts, availableShaders []string, listFontStyles func(string) []string) SettingsAction {
 	var action SettingsAction
 	if !modal.IsOpen || cfg == nil {
 		return action
@@ -193,16 +331,24 @@ func (modal *SettingsModal) Draw(font rl.Font, bounds rl.Rectangle, cfg *config.
 	rl.DrawTextEx(headFont, "Configurações", rl.NewVector2(baseX, headerY), TypeHeadlineLg, TrackHeadlineLg, Theme.OnChromeFrame)
 	rl.DrawTextEx(monoFont, fmt.Sprintf("~/.config/gemtty/config.json · %s", version.Version), rl.NewVector2(baseX, headerY+28), TypeMonoSm, 0, Theme.OnChromeMuted)
 
+	saveLabel := "Salvar alterações"
+	saveW := float32(146)
+	if modal.HasUnsavedChanges {
+		saveLabel = "Salvar alterações •"
+		saveW = 160
+	}
 	rightEdge := baseX + innerW
-	saveBtn := rl.NewRectangle(rightEdge-146, headerY+4, 146, 32)
+	saveBtn := rl.NewRectangle(rightEdge-saveW, headerY+4, saveW, 32)
 	resetBtn := rl.NewRectangle(saveBtn.X-148, headerY+4, 138, 32)
 	closeBtn := rl.NewRectangle(resetBtn.X-84, headerY+4, 74, 32)
 
-	if DrawButton(labelFont, saveBtn, "Salvar alterações", true, rl.CheckCollisionPointRec(mouse, saveBtn)) {
+	if DrawButton(labelFont, saveBtn, saveLabel, true, rl.CheckCollisionPointRec(mouse, saveBtn)) {
 		action.SaveConfig = true
+		modal.HasUnsavedChanges = false
 	}
 	if DrawButton(labelFont, resetBtn, "Restaurar padrões", false, rl.CheckCollisionPointRec(mouse, resetBtn)) {
-		action.ResetKeybinds = true
+		action.ResetAllDefaults = true
+		modal.HasUnsavedChanges = true
 	}
 	if DrawButton(labelFont, closeBtn, "Fechar", false, rl.CheckCollisionPointRec(mouse, closeBtn)) {
 		action.Close = true
@@ -230,6 +376,11 @@ func (modal *SettingsModal) Draw(font rl.Font, bounds rl.Rectangle, cfg *config.
 			modal.ActiveTab = t.id
 			modal.EditingField = ""
 			modal.FontDropdownOpen = false
+			modal.FontPickerTarget = ""
+			modal.FontPickerSearch = ""
+			modal.unloadFontPreview()
+			modal.closeColorPicker()
+			modal.RecordingKeybind = ""
 		}
 		tabX += tw + 8
 	}
@@ -240,7 +391,39 @@ func (modal *SettingsModal) Draw(font rl.Font, bounds rl.Rectangle, cfg *config.
 
 	contentRect := rl.NewRectangle(bounds.X, divY+1, bounds.Width, bounds.Y+bounds.Height-divY-1)
 
-	if !modal.FontDropdownOpen && rl.CheckCollisionPointRec(mouse, contentRect) {
+	if modal.FontPickerTarget != "" {
+		// Draw background page non-interactively (pass off-screen mouse) then modal on top
+		offMouse := rl.NewVector2(-10000, -10000)
+		rl.BeginScissorMode(int32(contentRect.X), int32(contentRect.Y), int32(contentRect.Width), int32(contentRect.Height))
+		startY := contentRect.Y + 20 - modal.TabScroll[modal.ActiveTab]
+		switch modal.ActiveTab {
+		case 0, 1, 2:
+			modal.drawGeneralPage(titleFont, bodyFont, labelFont, monoFont, baseX, innerW, startY, cfg, opacity, availableFonts, listFontStyles, offMouse, &action)
+		case 3:
+			modal.drawShadersTab(titleFont, bodyFont, labelFont, monoFont, baseX, innerW, startY, cfg, shaderSummary, availableShaders, offMouse, &action)
+		case 4:
+			modal.drawColorsTab(titleFont, bodyFont, labelFont, monoFont, baseX, innerW, startY, cfg.Theme, offMouse, &action)
+		case 5:
+			modal.drawKeybindsEnvTab(titleFont, bodyFont, labelFont, monoFont, baseX, innerW, startY, cfg, offMouse, &action)
+		}
+		rl.EndScissorMode()
+		modal.drawFontPickerModal(titleFont, bodyFont, labelFont, monoFont, bounds, cfg, availableFonts, listFontStyles, mouse, &action)
+		return action
+	}
+
+	if modal.ColorPickerField != "" {
+		offMouse := rl.NewVector2(-10000, -10000)
+		rl.BeginScissorMode(int32(contentRect.X), int32(contentRect.Y), int32(contentRect.Width), int32(contentRect.Height))
+		startY := contentRect.Y + 20 - modal.TabScroll[modal.ActiveTab]
+		if modal.ActiveTab == 4 {
+			modal.drawColorsTab(titleFont, bodyFont, labelFont, monoFont, baseX, innerW, startY, cfg.Theme, offMouse, &action)
+		}
+		rl.EndScissorMode()
+		modal.drawColorPickerModal(titleFont, labelFont, monoFont, bounds, mouse, &action)
+		return action
+	}
+
+	if rl.CheckCollisionPointRec(mouse, contentRect) {
 		if wheel := rl.GetMouseWheelMove(); wheel != 0 {
 			modal.TabScroll[modal.ActiveTab] -= wheel * 34
 			if modal.TabScroll[modal.ActiveTab] < 0 {
@@ -252,17 +435,15 @@ func (modal *SettingsModal) Draw(font rl.Font, bounds rl.Rectangle, cfg *config.
 		}
 	}
 
-	var fontTriggerRect rl.Rectangle
 	var contentH float32
 
 	rl.BeginScissorMode(int32(contentRect.X), int32(contentRect.Y), int32(contentRect.Width), int32(contentRect.Height))
 	startY := contentRect.Y + 20 - modal.TabScroll[modal.ActiveTab]
 	switch modal.ActiveTab {
 	case 0, 1, 2:
-		contentH, fontTriggerRect = modal.drawGeneralPage(titleFont, bodyFont, labelFont, monoFont, baseX, innerW, startY, cfg, opacity, availableFonts, mouse, &action)
+		contentH = modal.drawGeneralPage(titleFont, bodyFont, labelFont, monoFont, baseX, innerW, startY, cfg, opacity, availableFonts, listFontStyles, mouse, &action)
 	case 3:
-		subRect := rl.NewRectangle(baseX, contentRect.Y, innerW, contentRect.Height)
-		contentH = modal.drawShadersTab(bodyFont, subRect, startY, cfg, shaderSummary, mouse, &action)
+		contentH = modal.drawShadersTab(titleFont, bodyFont, labelFont, monoFont, baseX, innerW, startY, cfg, shaderSummary, availableShaders, mouse, &action)
 	case 4:
 		contentH = modal.drawColorsTab(titleFont, bodyFont, labelFont, monoFont, baseX, innerW, startY, cfg.Theme, mouse, &action)
 	case 5:
@@ -280,11 +461,62 @@ func (modal *SettingsModal) Draw(font rl.Font, bounds rl.Rectangle, cfg *config.
 		modal.TabScroll[modal.ActiveTab] = maxScroll
 	}
 
-	if modal.FontDropdownOpen && fontTriggerRect.Width > 0 {
-		modal.drawFontDropdown(bodyFont, fontTriggerRect, cfg.FontFamily, availableFonts, mouse, &action)
+	if maxScroll > 0 {
+		track := rl.NewRectangle(contentRect.X+contentRect.Width-8, contentRect.Y+6, 4, contentRect.Height-12)
+		drawScrollbar(track, modal.TabScroll[modal.ActiveTab], maxScroll, contentRect.Height, contentH+40)
+	}
+
+	if action.ConfigChanged || action.OpacityDelta != 0 || action.ThemeStep != 0 ||
+		action.FontSizeDelta != 0 || action.SetFontFamily != nil || action.SetFontWeight != nil ||
+		action.ApplyColors != nil || action.ResetKeybinds || action.ResetAllDefaults ||
+		action.SetShell != nil || action.SetKeybindKey != "" {
+		modal.HasUnsavedChanges = true
 	}
 
 	return action
+}
+
+func captureKeyCombo() string {
+	keyNames := []struct {
+		key  int32
+		name string
+	}{
+		{rl.KeyA, "A"}, {rl.KeyB, "B"}, {rl.KeyC, "C"}, {rl.KeyD, "D"}, {rl.KeyE, "E"},
+		{rl.KeyF, "F"}, {rl.KeyG, "G"}, {rl.KeyH, "H"}, {rl.KeyI, "I"}, {rl.KeyJ, "J"},
+		{rl.KeyK, "K"}, {rl.KeyL, "L"}, {rl.KeyM, "M"}, {rl.KeyN, "N"}, {rl.KeyO, "O"},
+		{rl.KeyP, "P"}, {rl.KeyQ, "Q"}, {rl.KeyR, "R"}, {rl.KeyS, "S"}, {rl.KeyT, "T"},
+		{rl.KeyU, "U"}, {rl.KeyV, "V"}, {rl.KeyW, "W"}, {rl.KeyX, "X"}, {rl.KeyY, "Y"},
+		{rl.KeyZ, "Z"},
+		{rl.KeyZero, "0"}, {rl.KeyOne, "1"}, {rl.KeyTwo, "2"}, {rl.KeyThree, "3"}, {rl.KeyFour, "4"},
+		{rl.KeyFive, "5"}, {rl.KeySix, "6"}, {rl.KeySeven, "7"}, {rl.KeyEight, "8"}, {rl.KeyNine, "9"},
+		{rl.KeyF1, "F1"}, {rl.KeyF2, "F2"}, {rl.KeyF3, "F3"}, {rl.KeyF4, "F4"},
+		{rl.KeyF5, "F5"}, {rl.KeyF6, "F6"}, {rl.KeyF7, "F7"}, {rl.KeyF8, "F8"},
+		{rl.KeyF9, "F9"}, {rl.KeyF10, "F10"}, {rl.KeyF11, "F11"}, {rl.KeyF12, "F12"},
+		{rl.KeyUp, "Up"}, {rl.KeyDown, "Down"}, {rl.KeyLeft, "Left"}, {rl.KeyRight, "Right"},
+		{rl.KeyComma, ","}, {rl.KeyPeriod, "."}, {rl.KeyMinus, "-"}, {rl.KeyEqual, "="},
+		{rl.KeyEnter, "Enter"}, {rl.KeyTab, "Tab"}, {rl.KeySpace, "Space"},
+		{rl.KeyPageUp, "PageUp"}, {rl.KeyPageDown, "PageDown"},
+	}
+	ctrl := rl.IsKeyDown(rl.KeyLeftControl) || rl.IsKeyDown(rl.KeyRightControl)
+	shift := rl.IsKeyDown(rl.KeyLeftShift) || rl.IsKeyDown(rl.KeyRightShift)
+	alt := rl.IsKeyDown(rl.KeyLeftAlt) || rl.IsKeyDown(rl.KeyRightAlt)
+	for _, kn := range keyNames {
+		if rl.IsKeyPressed(kn.key) {
+			var parts []string
+			if ctrl {
+				parts = append(parts, "Ctrl")
+			}
+			if shift {
+				parts = append(parts, "Shift")
+			}
+			if alt {
+				parts = append(parts, "Alt")
+			}
+			parts = append(parts, kn.name)
+			return strings.Join(parts, "+")
+		}
+	}
+	return ""
 }
 
 // DiscoverAvailableShells returns ["" (default $SHELL), ...installed executable shells].

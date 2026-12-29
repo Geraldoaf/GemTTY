@@ -306,3 +306,33 @@ func DrawCircleLinesV(center Vector2, radius float32, c Color) {
 		ClipID:       currentClipID(),
 	})
 }
+
+// BeginPostRegion starts a regional post-processing block so active shaders
+// execute strictly inside rect on an offscreen target before compositing back.
+func BeginPostRegion(rect Rectangle) {
+	if g.ctx == nil || rect.Width <= 0 || rect.Height <= 0 {
+		return
+	}
+	g.cmds = append(g.cmds, flange.BeginPostRegionCmd(rect.X, rect.Y, rect.Width, rect.Height))
+}
+
+// BeginPostRegionWithEffect starts a regional post-processing block using a
+// dedicated post-effect handle created by CreatePostEffectFromShader.
+func BeginPostRegionWithEffect(rect Rectangle, effectID uint32) {
+	if g.ctx == nil || rect.Width <= 0 || rect.Height <= 0 || effectID == 0 {
+		return
+	}
+	h, ok := postEffects[effectID]
+	if !ok {
+		return
+	}
+	g.cmds = append(g.cmds, flange.BeginPostRegionWithEffectCmd(rect.X, rect.Y, rect.Width, rect.Height, h))
+}
+
+// EndPostRegion closes a regional post-processing block started by BeginPostRegion.
+func EndPostRegion() {
+	if g.ctx == nil {
+		return
+	}
+	g.cmds = append(g.cmds, flange.EndPostRegionCmd())
+}

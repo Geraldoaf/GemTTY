@@ -143,7 +143,7 @@ func (inst *Instance) Draw(fonts FontSet, fontSize, charWidth, charHeight int, o
 				} else if isProceduralGlyph(ch) {
 					drawProceduralGlyph(ch, offsetX+float32(x*charWidth), posY, charWidth, charHeight, fg)
 					inst.lineBuilder.WriteByte(' ')
-				} else if ch != ' ' && (ch > 127 || row[x].wide || !fonts.HasGlyph(faceGlyphs, ch)) {
+				} else if ch != ' ' && (row[x].wide || !fonts.HasGlyph(faceGlyphs, ch)) {
 					drawFont := face
 					if fb, ok := fonts.FindFallback(ch); ok {
 						drawFont = fb

@@ -48,6 +48,7 @@ type Sidebar struct {
 	State            SidebarState
 	Position         string // "left" or "right"
 	TopOffset        float32
+	SidebarOpacity   float32 // < 0 follows global background opacity
 	IsOpen           bool
 	Width            float32
 	CurrentWidth     float32
@@ -68,6 +69,7 @@ func NewSidebar() *Sidebar {
 	return &Sidebar{
 		State:           SidebarAutoHide,
 		Position:        "left",
+		SidebarOpacity:  -1,
 		IsOpen:          true,
 		Width:           sidebarWidth,
 		CurrentWidth:    sidebarWidth,
@@ -88,6 +90,19 @@ func (sidebar *Sidebar) SetPosition(pos string) {
 	} else {
 		sidebar.Position = "left"
 	}
+}
+
+// SetOpacity overrides the sidebar background opacity (0.0..1.0).
+// Pass a negative value to follow the global window opacity.
+func (sidebar *Sidebar) SetOpacity(op float32) {
+	if op < 0 {
+		sidebar.SidebarOpacity = -1
+		return
+	}
+	if op > 1 {
+		op = 1
+	}
+	sidebar.SidebarOpacity = op
 }
 
 // SetTopOffset sets the vertical offset reserved for a client-side title bar.
@@ -266,6 +281,9 @@ func (sidebar *Sidebar) Draw(font rl.Font, state DrawState) UIAction {
 	baseX := sidebar.originX(screenWidth)
 
 	bgAlpha := calcBgAlpha(state.Opacity)
+	if sidebar.SidebarOpacity >= 0 {
+		bgAlpha = uint8(sidebar.SidebarOpacity * 255)
+	}
 
 	// No modo automático, uma linha sutil indica que a sidebar abre pela borda.
 	// No modo fechado fixo não há dica, pois o mouse é ignorado.
@@ -282,6 +300,32 @@ func (sidebar *Sidebar) Draw(font rl.Font, state DrawState) UIAction {
 
 	mouse := rl.GetMousePosition()
 	entries := buildSessionEntries(state.Items, state.ActivePaneID, state.TiledGroups)
+	if len(state.CustomGroups) > 0 {
+		present := make(map[string]bool, len(entries))
+		for _, e := range entries {
+			if e.IsGroup {
+				present[e.Group.Key] = true
+			}
+		}
+		for i, cg := range state.CustomGroups {
+			if present[cg.Key] {
+				continue
+			}
+			label := cg.Name
+			if label == "" {
+				label = cg.Key
+			}
+			entries = append(entries, SessionEntry{
+				IsGroup: true,
+				Group: SessionGroup{
+					Key:      cg.Key,
+					Label:    label,
+					IsCustom: true,
+					Color:    groupPalette[i%len(groupPalette)],
+				},
+			})
+		}
+	}
 	pruneCollapsedGroups(sidebar.collapsedGroups, entries)
 
 	inSidebar := mouse.X <= sidebar.CurrentWidth
@@ -330,6 +374,11 @@ func (sidebar *Sidebar) Draw(font rl.Font, state DrawState) UIAction {
 
 	// Corta tudo que ultrapassar sidebar.CurrentWidth durante a animação de abrir/fechar
 	rl.BeginScissorMode(int32(baseX), int32(sidebar.TopOffset), int32(sidebar.CurrentWidth), int32(screenHeight-sidebar.TopOffset))
+	if sidebar.SidebarOpacity >= 0 {
+		sbBG := Theme.ChromeFrame
+		sbBG.A = uint8(sidebar.SidebarOpacity * 255)
+		rl.DrawRectangleRec(rl.NewRectangle(baseX, sidebar.TopOffset, sidebar.CurrentWidth, screenHeight-sidebar.TopOffset), sbBG)
+	}
 	rl.SetBlendFactorsSeparate(0x0302, 0x0303, 0x0000, 0x0001, 0x8006, 0x8006)
 	rl.BeginBlendMode(rl.BlendCustomSeparate)
 	sidebar.drawHeader(font, baseX, mouse, bgAlpha, &action)
@@ -415,13 +464,24 @@ func (sidebar *Sidebar) drawHeader(font rl.Font, baseX float32, mouse rl.Vector2
 	headerY := sidebar.TopOffset + 12
 	const headerH = float32(32)
 
-	DrawIconTerminal(baseX+sidebarPadX+9, headerY+headerH/2, 13, Theme.Primary)
-	titleFont := FontOr(Typography.Title, font)
-	drawTextVCentered(titleFont, "GemTty", baseX+sidebarPadX+24, headerY, headerH, TypeTitleMd, Theme.OnChromeFrame)
+	labelFont := FontOr(Typography.Label, font)
+	drawTextVCentered(labelFont, "Sessões", baseX+sidebarPadX+4, headerY, headerH, TypeLabelSm, Theme.OnChromeMuted)
 
 	w := sidebar.maxWidth()
 	pinBtn := rl.NewRectangle(baseX+w-sidebarPadX-28, headerY+2, 28, 28)
 	addBtn := rl.NewRectangle(pinBtn.X-32, headerY+2, 28, 28)
+	groupBtn := rl.NewRectangle(addBtn.X-32, headerY+2, 28, 28)
+
+	groupHover := rl.CheckCollisionPointRec(mouse, groupBtn)
+	groupCol := Theme.OnChromeMuted
+	if groupHover {
+		rl.DrawRectangleRounded(groupBtn, roundnessForRadius(groupBtn, 6), 6, Theme.ChromeHover)
+		groupCol = Theme.Primary
+	}
+	DrawIconFolder(groupBtn.X+groupBtn.Width/2, groupBtn.Y+groupBtn.Height/2, 13, groupCol)
+	if groupHover && rl.IsMouseButtonPressed(rl.MouseLeftButton) {
+		action.NewCustomGroup = true
+	}
 
 	addHover := rl.CheckCollisionPointRec(mouse, addBtn)
 	addCol := Theme.OnChromeMuted
@@ -494,7 +554,7 @@ func (sidebar *Sidebar) drawSessionGroup(
 		headerBg.A = bgAlpha
 		rl.DrawRectangleRounded(headerRect, 0.26, 6, headerBg)
 	}
-	if sidebar.dragActive && group.IsCustom && hovered {
+	if sidebar.dragActive && hovered && group.Key != "" {
 		sidebar.dropTargetGroup = group.Key
 		rl.DrawRectangleRoundedLinesEx(headerRect, 0.26, 6, 1.5, Theme.Accent)
 	}
@@ -609,7 +669,7 @@ func (sidebar *Sidebar) drawSessionItem(
 		textColor = Theme.OnChromeFrame
 	}
 
-	DrawIconTerminal(itemRect.X+15, itemRect.Y+itemRect.Height/2, 11, iconColor)
+	DrawSessionActivityIcon(itemRect.X+15, itemRect.Y+itemRect.Height/2, 11, item.Process, iconColor)
 	dispTitle := truncateLabel(item.Title, maxRunes)
 	drawTextVCentered(font, dispTitle, itemRect.X+27, itemRect.Y, itemRect.Height, 13, textColor)
 

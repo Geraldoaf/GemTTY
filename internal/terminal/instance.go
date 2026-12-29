@@ -256,6 +256,13 @@ func (inst *Instance) SetCursorConfig(cfg CursorConfig) {
 	inst.cursorCfg = cfg
 }
 
+func (inst *Instance) ForegroundProcess() string {
+	if fp, ok := inst.Session.(interface{ ForegroundProcess() string }); ok {
+		return fp.ForegroundProcess()
+	}
+	return ""
+}
+
 func (inst *Instance) IsBusy() bool {
 	if fp, ok := inst.Session.(interface{ ForegroundProcess() string }); ok {
 		return fp.ForegroundProcess() != ""

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"gemtty/internal/config"
 	"gemtty/internal/layout"
 	"gemtty/internal/render"
@@ -8,6 +9,8 @@ import (
 	"gemtty/internal/ui"
 	"log"
 	"math"
+	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -71,6 +74,8 @@ func (app *App) drawPaneBorders(group *groupState, panes []layout.PaneBounds, ga
 	for _, gap := range gaps {
 		if app.mouse.draggingSplit == gap.Node || rl.CheckCollisionPointRec(mouse, gap.Rect) {
 			rl.DrawRectangleRec(gap.Rect, rl.NewColor(97, 175, 239, 90))
+		} else if app.cfg.PaneGap > 0 {
+			rl.DrawRectangleRec(gap.Rect, ui.WithUIOpacity(ui.Theme.PaneGap))
 		}
 	}
 
@@ -85,14 +90,14 @@ func (app *App) drawPaneBorders(group *groupState, panes []layout.PaneBounds, ga
 
 	for _, pane := range panes {
 		isFocused := pane.PaneID == app.activePaneID
-		borderColor := rl.NewColor(255, 255, 255, 22)
+		borderColor := ui.Theme.TerminalBorder
 		thickness := unfocusedThickness
 		if isFocused {
 			thickness = app.cfg.PaneBorderSize
 			if group.zoomed {
 				borderColor = ui.Theme.Warning
 			} else {
-				borderColor = ui.Theme.Accent
+				borderColor = ui.Theme.BorderFocus
 			}
 		}
 		rl.DrawRectangleRoundedLinesEx(pane.Rect, 0.02, 8, thickness, borderColor)
@@ -139,8 +144,19 @@ func (app *App) Draw() {
 		}
 	}
 
+	var customGroups []ui.CustomGroupInfo
+	for key, group := range app.groups {
+		if group != nil && group.isCustom {
+			customGroups = append(customGroups, ui.CustomGroupInfo{Key: key, Name: group.customName})
+		}
+	}
+	sort.Slice(customGroups, func(i, j int) bool {
+		return customGroups[i].Key < customGroups[j].Key
+	})
+
 	state := ui.DrawState{
 		Items:            app.buildSessionItems(),
+		CustomGroups:     customGroups,
 		ActivePaneID:     app.activePaneID,
 		Opacity:          app.opacity,
 		TiledGroups:      tiledMap,
@@ -151,13 +167,40 @@ func (app *App) Draw() {
 
 	uiFont := ui.FontOr(ui.Typography.Body, app.font)
 	if app.window.csdActive {
-		if ui.DrawTitleBar(uiFont, "Gemtty", config.NormalizeWindowButtonsPosition(app.cfg.WindowButtonsPosition)) {
+		tbOp := float32(-1)
+		if app.cfg.TitlebarOpacity != nil {
+			tbOp = app.cfg.EffectiveTitlebarOpacity(app.opacity)
+		}
+		if ui.DrawTitleBar(uiFont, "Gemtty", config.NormalizeWindowButtonsPosition(app.cfg.WindowButtonsPosition), tbOp) {
 			app.RequestQuit()
 		}
 	}
+	var sbPostRect rl.Rectangle
+	useSBPostEffect := false
+	if app.sidebarEffectID != 0 {
+		if sb, ok := app.sessionUI.(*ui.Sidebar); ok && sb.CurrentWidth >= 1 {
+			screenW := float32(rl.GetScreenWidth())
+			screenH := float32(rl.GetScreenHeight())
+			sbX := float32(0)
+			if sb.IsRight() {
+				sbX = screenW - sb.CurrentWidth
+			}
+			sbPostRect = rl.NewRectangle(sbX, sb.TopOffset, sb.CurrentWidth, screenH-sb.TopOffset)
+			if sbPostRect.Width > 0 && sbPostRect.Height > 0 {
+				useSBPostEffect = true
+			}
+		}
+	}
+	if useSBPostEffect {
+		rl.BeginPostRegionWithEffect(sbPostRect, app.sidebarEffectID)
+	}
 	action := app.sessionUI.Draw(uiFont, state)
+	if useSBPostEffect {
+		rl.EndPostRegion()
+	}
 	openedSettingsThisFrame := false
-	if !app.settings.IsOpen {
+	modalBlocked := app.settings.IsOpen && (app.settings.FontPickerTarget != "" || app.settings.ColorPickerField != "")
+	if !modalBlocked {
 		openedSettingsThisFrame = app.handleSessionUIAction(action)
 	}
 
@@ -182,7 +225,7 @@ func (app *App) Draw() {
 
 	if roundOuter {
 		rl.EndScissorMode()
-		rl.DrawRectangleRoundedLinesEx(winRect, winRoundness, 10, 1, ui.Theme.OutlineVariant)
+		rl.DrawRectangleRoundedLinesEx(winRect, winRoundness, 10, 1, ui.Theme.WindowBorder)
 	}
 
 	rl.EndDrawing()
@@ -215,20 +258,32 @@ func (app *App) handleSessionUIAction(action ui.UIAction) bool {
 		}
 	}
 	if action.ToggleTileGroup != "" {
+		app.settings.IsOpen = false
+		app.vaultModal.Open = false
 		app.toggleGroupTiling(action.ToggleTileGroup)
 	}
 	if action.NewCustomGroup {
+		app.settings.IsOpen = false
+		app.vaultModal.Open = false
 		app.createCustomGroup()
 	}
 	if action.NewSessionGroup != "" {
+		app.settings.IsOpen = false
+		app.vaultModal.Open = false
 		app.spawnInGroup(action.NewSessionGroup, false)
 	} else if action.NewSession {
+		app.settings.IsOpen = false
+		app.vaultModal.Open = false
 		if err := app.spawnPane("", "", false); err != nil {
 			log.Println("Erro ao criar sessao:", err)
 		}
 	}
-	if action.SelectedPaneID != 0 && action.SelectedPaneID != app.activePaneID {
-		app.focusPane(action.SelectedPaneID)
+	if action.SelectedPaneID != 0 {
+		app.settings.IsOpen = false
+		app.vaultModal.Open = false
+		if action.SelectedPaneID != app.activePaneID {
+			app.focusPane(action.SelectedPaneID)
+		}
 	}
 	if action.ClosePaneID > 0 {
 		app.requestClosePane(action.ClosePaneID)
@@ -243,6 +298,31 @@ func (app *App) handleSessionUIAction(action ui.UIAction) bool {
 				pane.customGroupID = action.MoveToGroupKey
 				pane.ungrouped = false
 				app.showToast("Sessão movida")
+			} else if action.MoveToGroupKey != "" {
+				// Promote directory group to a custom group preserving its label
+				// so terminals from any folder (or ungrouped ones) can join it.
+				newKey := fmt.Sprintf("custom:%d", app.nextCustomGroupNum)
+				app.nextCustomGroupNum++
+				groupName := filepath.Base(action.MoveToGroupKey)
+				if groupName == "" || groupName == "." || groupName == "/" {
+					groupName = action.MoveToGroupKey
+				}
+				app.groups[newKey] = &groupState{
+					key:        newKey,
+					isCustom:   true,
+					customName: groupName,
+				}
+				if members, ok := app.groupMembers[action.MoveToGroupKey]; ok {
+					for _, mid := range members {
+						if mp := app.paneByID[mid]; mp != nil {
+							mp.customGroupID = newKey
+							mp.ungrouped = false
+						}
+					}
+				}
+				pane.customGroupID = newKey
+				pane.ungrouped = false
+				app.showToast("Sessão adicionada ao grupo " + groupName)
 			}
 			app.syncGroups()
 			app.resizeAllPanes()
@@ -315,7 +395,11 @@ func (app *App) drawTerminalWell(
 
 	uniforms := app.buildFrameUniforms(app.activePane(), focusedRect, termBounds)
 	wellBG := ui.Theme.Surface
-	wellBG.A = uint8(math.Round(float64(clampOpacity(app.opacity)) * 255))
+	wellBG.A = uint8(math.Round(float64(clampOpacity(app.cfg.EffectiveTerminalOpacity(app.opacity))) * 255))
+	useTermEffect := app.termEffectID != 0
+	if useTermEffect {
+		rl.BeginPostRegionWithEffect(termBounds, app.termEffectID)
+	}
 	rl.DrawRectangleRounded(termBounds, wellRoundness, 10, wellBG)
 	rl.BeginRoundedScissorMode(
 		int32(termBounds.X), int32(termBounds.Y),
@@ -326,7 +410,7 @@ func (app *App) drawTerminalWell(
 		app.vaultModal.Open = false
 	}
 	if app.settings.IsOpen {
-		cfgAction := app.settings.Draw(uiFont, termBounds, &app.cfg, app.opacity, app.pipeline.ActiveSummary(), app.availableFonts)
+		cfgAction := app.settings.Draw(uiFont, termBounds, &app.cfg, app.opacity, app.pipeline.ActiveSummary(), app.availableFonts, app.availableShaderNames(), app.listFontStyles)
 		if !openedSettingsThisFrame {
 			app.handleSettingsAction(cfgAction)
 		}
@@ -341,7 +425,10 @@ func (app *App) drawTerminalWell(
 		app.drawVisualBells(paneLayouts)
 	}
 	rl.EndScissorMode()
-	rl.DrawRectangleRoundedLinesEx(termBounds, wellRoundness, 10, 1, ui.Theme.OutlineVariant)
+	if useTermEffect {
+		rl.EndPostRegion()
+	}
+	rl.DrawRectangleRoundedLinesEx(termBounds, wellRoundness, 10, 1, ui.Theme.TerminalBorder)
 }
 
 func (app *App) drawVisualBells(panes []layout.PaneBounds) {
@@ -447,6 +534,9 @@ func (app *App) drawToast() {
 	boxH := size.Y + padY*2
 	boxX := float32(rl.GetScreenWidth()) - boxW - 16
 	boxY := float32(14)
+	if app.window.csdActive {
+		boxY += ui.TitleBarHeight
+	}
 
 	rect := rl.NewRectangle(boxX, boxY, boxW, boxH)
 	render.BeginOverlayBlend()

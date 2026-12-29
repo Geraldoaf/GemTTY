@@ -30,6 +30,7 @@ func (app *App) buildSessionItems() []ui.SessionItem {
 			CustomGroupName: customName,
 			Ungrouped:       pane.ungrouped || !app.cfg.IsAutoGroupByDir(),
 			IsBusy:          pane.instance.IsBusy(),
+			Process:         pane.instance.ForegroundProcess(),
 			ProgressState:   progState,
 			ProgressValue:   progVal,
 		}
@@ -72,7 +73,10 @@ func (app *App) syncGroups() bool {
 		group.syncMembers(memberIDs, area, app.cfg.PaneGap)
 	}
 
-	for groupKey := range app.groups {
+	for groupKey, grp := range app.groups {
+		if grp != nil && grp.isCustom {
+			continue
+		}
 		if len(newMembers[groupKey]) == 0 {
 			delete(app.groups, groupKey)
 			if app.rename.groupKey == groupKey {
@@ -201,17 +205,9 @@ func (app *App) createCustomGroup() {
 		isCustom:   true,
 		customName: groupName,
 	}
-
-	workDir := ""
-	if active := app.activePane(); active != nil {
-		workDir = active.instance.WorkingDir()
-	}
-	if err := app.spawnPane(groupKey, workDir, false); err != nil {
-		delete(app.groups, groupKey)
-		log.Println("Erro ao criar grupo:", err)
-		return
-	}
-	app.showToast(groupName + " criado (duplo clique para renomear)")
+	app.rename.groupKey = groupKey
+	app.rename.buffer = groupName
+	app.showToast("Digite o nome do grupo e pressione Enter")
 }
 
 func (app *App) spawnInGroup(groupKey string, enableTiling bool) {

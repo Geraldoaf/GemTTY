@@ -97,12 +97,12 @@ func main() {
 	rl.SetExitKey(rl.KeyNull)
 	defer rl.CloseWindow()
 
-	fonts := loadFontSet(cfg.FontFamily, cfg.FontSize)
+	fonts := loadFontSet(cfg.FontFamily, cfg.FontSize, cfg.FontWeight)
 	defer func() {
 		fonts.Unload()
 	}()
 
-	application, err := app.New(cfg, fonts, loadFontSet, listAvailableFonts())
+	application, err := app.New(cfg, fonts, loadFontSet, listAvailableFonts(), listFontStyles)
 	if err != nil {
 		log.Fatal("Falha ao iniciar Gemtty:", err)
 	}

@@ -14,16 +14,21 @@ func (modal *SettingsModal) drawGeneralPage(
 	cfg *config.Config,
 	opacity float32,
 	availableFonts []string,
+	listFontStyles func(string) []string,
 	mouse rl.Vector2,
 	action *SettingsAction,
-) (float32, rl.Rectangle) {
+) float32 {
 	y := startY
-	const rowH = float32(58)
-	var fontTriggerRect rl.Rectangle
+	rowH := float32(int(58*UIScale + 0.5))
 
 	// Section 1: Aparência e barra
 	y = drawSettingsSectionHeader(titleFont, bodyFont, baseX, y, "Aparência e barra", "Escolha como as sessões são exibidas e as cores do buffer do terminal.")
-	card1 := rl.NewRectangle(baseX, y, innerW, rowH*11)
+	csdMode := !cfg.IsWindowDecorations()
+	card1Rows := float32(11)
+	if csdMode {
+		card1Rows = 14
+	}
+	card1 := rl.NewRectangle(baseX, y, innerW, rowH*card1Rows)
 	drawSettingsCardBg(card1)
 
 	// Row 1.1: Posição da barra lateral
@@ -106,10 +111,10 @@ func (modal *SettingsModal) drawGeneralPage(
 		action.ThemeStep = -1
 	}
 
-	// Row 1.3: Opacidade
+	// Row 1.4: Opacidade global
 	rY += rowH
 	rl.DrawLineEx(rl.NewVector2(baseX, rY), rl.NewVector2(baseX+innerW, rY), 1, Theme.OutlineVariant)
-	drawSettingsRowText(bodyFont, baseX+18, rY, rowH, "Opacidade do fundo", "Nível de transparência do frame e do canvas do terminal.")
+	drawSettingsRowText(bodyFont, baseX+18, rY, rowH, "Opacidade global", "Ajusta a transparência geral da janela (redefine ajustes individuais).")
 	if drawOptionButton(labelFont, rl.NewRectangle(themeRight-32, rY+15, 32, 28), "+", false, mouse) {
 		action.OpacityDelta = 0.05
 	}
@@ -123,7 +128,77 @@ func (modal *SettingsModal) drawGeneralPage(
 		action.OpacityDelta = -0.05
 	}
 
-	// Row 1.4: Desfoque de fundo (Blur)
+	// Row 1.5: Opacidade da barra lateral
+	rY += rowH
+	rl.DrawLineEx(rl.NewVector2(baseX, rY), rl.NewVector2(baseX+innerW, rY), 1, Theme.OutlineVariant)
+	drawSettingsRowText(bodyFont, baseX+18, rY, rowH, "Opacidade da barra lateral", "Define a transparência apenas da barra lateral (independente do terminal).")
+	curSBOp := cfg.EffectiveSidebarOpacity(opacity)
+	if drawOptionButton(labelFont, rl.NewRectangle(themeRight-32, rY+15, 32, 28), "+", false, mouse) {
+		v := curSBOp + 0.05
+		if v > 1.0 {
+			v = 1.0
+		}
+		cfg.SidebarOpacity = &v
+		action.ConfigChanged = true
+	}
+	sbOpText := fmt.Sprintf("%.0f%%", curSBOp*100)
+	sbOpPill := rl.NewRectangle(themeRight-96, rY+15, 58, 28)
+	rl.DrawRectangleRounded(sbOpPill, roundnessForRadius(sbOpPill, 6), 6, WithUIOpacity(Theme.SurfaceContainerHigh))
+	rl.DrawRectangleRoundedLinesEx(sbOpPill, roundnessForRadius(sbOpPill, 6), 6, 1, Theme.OutlineVariant)
+	sbOpSz := rl.MeasureTextEx(monoFont, sbOpText, TypeMonoSm, 0)
+	rl.DrawTextEx(monoFont, sbOpText, rl.NewVector2(sbOpPill.X+(sbOpPill.Width-sbOpSz.X)/2, sbOpPill.Y+(sbOpPill.Height-sbOpSz.Y)/2), TypeMonoSm, 0, Theme.OnChromeFrame)
+	if drawOptionButton(labelFont, rl.NewRectangle(themeRight-134, rY+15, 32, 28), "-", false, mouse) {
+		v := curSBOp - 0.05
+		if v < 0.2 {
+			v = 0.2
+		}
+		cfg.SidebarOpacity = &v
+		action.ConfigChanged = true
+	}
+
+	drawOpacityRow := func(title, desc string, cur float32, set func(float32)) {
+		rY += rowH
+		rl.DrawLineEx(rl.NewVector2(baseX, rY), rl.NewVector2(baseX+innerW, rY), 1, Theme.OutlineVariant)
+		drawSettingsRowText(bodyFont, baseX+18, rY, rowH, title, desc)
+		if drawOptionButton(labelFont, rl.NewRectangle(themeRight-32, rY+15, 32, 28), "+", false, mouse) {
+			v := cur + 0.05
+			if v > 1.0 {
+				v = 1.0
+			}
+			set(v)
+			action.ConfigChanged = true
+		}
+		txt := fmt.Sprintf("%.0f%%", cur*100)
+		pill := rl.NewRectangle(themeRight-96, rY+15, 58, 28)
+		rl.DrawRectangleRounded(pill, roundnessForRadius(pill, 6), 6, WithUIOpacity(Theme.SurfaceContainerHigh))
+		rl.DrawRectangleRoundedLinesEx(pill, roundnessForRadius(pill, 6), 6, 1, Theme.OutlineVariant)
+		sz := rl.MeasureTextEx(monoFont, txt, TypeMonoSm, 0)
+		rl.DrawTextEx(monoFont, txt, rl.NewVector2(pill.X+(pill.Width-sz.X)/2, pill.Y+(pill.Height-sz.Y)/2), TypeMonoSm, 0, Theme.OnChromeFrame)
+		if drawOptionButton(labelFont, rl.NewRectangle(themeRight-134, rY+15, 32, 28), "-", false, mouse) {
+			v := cur - 0.05
+			if v < 0.2 {
+				v = 0.2
+			}
+			set(v)
+			action.ConfigChanged = true
+		}
+	}
+
+	// Row 1.6: Opacidade do terminal (e fundo)
+	drawOpacityRow("Opacidade do terminal", "Define a transparência apenas do fundo/área do terminal.", cfg.EffectiveTerminalOpacity(opacity), func(v float32) {
+		val := v
+		cfg.TerminalOpacity = &val
+	})
+
+	// Row 1.7: Opacidade da barra superior (somente modo Flange CSD)
+	if csdMode {
+		drawOpacityRow("Opacidade da barra superior", "Define a transparência da barra de título no modo Flange (CSD).", cfg.EffectiveTitlebarOpacity(opacity), func(v float32) {
+			val := v
+			cfg.TitlebarOpacity = &val
+		})
+	}
+
+	// Row 1.8: Desfoque de fundo (Blur)
 	rY += rowH
 	rl.DrawLineEx(rl.NewVector2(baseX, rY), rl.NewVector2(baseX+innerW, rY), 1, Theme.OutlineVariant)
 	drawSettingsRowText(bodyFont, baseX+18, rY, rowH, "Desfoque de fundo (Blur)", "Aplica desfoque nativo do compositor (Wayland/X11) atrás da janela translúcida.")
@@ -208,34 +283,36 @@ func (modal *SettingsModal) drawGeneralPage(
 	}
 
 	// Row 1.7: Lado dos botões da janela (modo Flange)
-	rY += rowH
-	rl.DrawLineEx(rl.NewVector2(baseX, rY), rl.NewVector2(baseX+innerW, rY), 1, Theme.OutlineVariant)
-	drawSettingsRowText(bodyFont, baseX+18, rY, rowH, "Botões da janela", "Lado dos botões minimizar, maximizar e fechar no modo Flange.")
-	btnSeg := rl.NewRectangle(baseX+innerW-196, rY+15, 178, 28)
-	rl.DrawRectangleRounded(btnSeg, 1.0, 12, WithUIOpacity(Theme.Surface))
-	rl.DrawRectangleRoundedLinesEx(btnSeg, 1.0, 12, 1, Theme.OutlineVariant)
-	btnPosOpts := [2]struct{ id, label string }{
-		{"left", "Esquerda"},
-		{"right", "Direita"},
-	}
-	bSegW := (btnSeg.Width - 6) / 2
-	for i, opt := range btnPosOpts {
-		sr := rl.NewRectangle(btnSeg.X+3+float32(i)*bSegW, btnSeg.Y+3, bSegW, btnSeg.Height-6)
-		active := config.NormalizeWindowButtonsPosition(cfg.WindowButtonsPosition) == opt.id
-		hovered := rl.CheckCollisionPointRec(mouse, sr)
-		tc := Theme.OnChromeMuted
-		if active {
-			rl.DrawRectangleRounded(sr, 1.0, 10, WithUIOpacity(Theme.ChromeActive))
-			tc = Theme.OnChromeActive
-		} else if hovered {
-			rl.DrawRectangleRounded(sr, 1.0, 10, WithUIOpacity(Theme.ChromeHover))
-			tc = Theme.OnChromeFrame
+	if csdMode {
+		rY += rowH
+		rl.DrawLineEx(rl.NewVector2(baseX, rY), rl.NewVector2(baseX+innerW, rY), 1, Theme.OutlineVariant)
+		drawSettingsRowText(bodyFont, baseX+18, rY, rowH, "Botões da janela", "Lado dos botões minimizar, maximizar e fechar no modo Flange.")
+		btnSeg := rl.NewRectangle(baseX+innerW-196, rY+15, 178, 28)
+		rl.DrawRectangleRounded(btnSeg, 1.0, 12, WithUIOpacity(Theme.Surface))
+		rl.DrawRectangleRoundedLinesEx(btnSeg, 1.0, 12, 1, Theme.OutlineVariant)
+		btnPosOpts := [2]struct{ id, label string }{
+			{"left", "Esquerda"},
+			{"right", "Direita"},
 		}
-		sz := rl.MeasureTextEx(labelFont, opt.label, TypeLabelSm, 0)
-		rl.DrawTextEx(labelFont, opt.label, rl.NewVector2(sr.X+(sr.Width-sz.X)/2, sr.Y+(sr.Height-sz.Y)/2), TypeLabelSm, 0, tc)
-		if !active && hovered && rl.IsMouseButtonPressed(rl.MouseLeftButton) {
-			cfg.WindowButtonsPosition = opt.id
-			action.ConfigChanged = true
+		bSegW := (btnSeg.Width - 6) / 2
+		for i, opt := range btnPosOpts {
+			sr := rl.NewRectangle(btnSeg.X+3+float32(i)*bSegW, btnSeg.Y+3, bSegW, btnSeg.Height-6)
+			active := config.NormalizeWindowButtonsPosition(cfg.WindowButtonsPosition) == opt.id
+			hovered := rl.CheckCollisionPointRec(mouse, sr)
+			tc := Theme.OnChromeMuted
+			if active {
+				rl.DrawRectangleRounded(sr, 1.0, 10, WithUIOpacity(Theme.ChromeActive))
+				tc = Theme.OnChromeActive
+			} else if hovered {
+				rl.DrawRectangleRounded(sr, 1.0, 10, WithUIOpacity(Theme.ChromeHover))
+				tc = Theme.OnChromeFrame
+			}
+			sz := rl.MeasureTextEx(labelFont, opt.label, TypeLabelSm, 0)
+			rl.DrawTextEx(labelFont, opt.label, rl.NewVector2(sr.X+(sr.Width-sz.X)/2, sr.Y+(sr.Height-sz.Y)/2), TypeLabelSm, 0, tc)
+			if !active && hovered && rl.IsMouseButtonPressed(rl.MouseLeftButton) {
+				cfg.WindowButtonsPosition = opt.id
+				action.ConfigChanged = true
+			}
 		}
 	}
 
@@ -261,26 +338,28 @@ func (modal *SettingsModal) drawGeneralPage(
 		action.ConfigChanged = true
 	}
 
-	// Row 1.9: Arredondamento da janela
-	rY += rowH
-	rl.DrawLineEx(rl.NewVector2(baseX, rY), rl.NewVector2(baseX+innerW, rY), 1, Theme.OutlineVariant)
-	drawSettingsRowText(bodyFont, baseX+18, rY, rowH, "Arredondamento da janela", "Raio em pixels dos cantos externos no modo Flange (0 = reto).")
-	curWinRadius := cfg.EffectiveWindowCornerRadius()
-	if drawOptionButton(labelFont, rl.NewRectangle(themeRight-32, rY+15, 32, 28), "+", false, mouse) {
-		v := config.ClampCornerRadius(curWinRadius + 2)
-		cfg.WindowCornerRadius = &v
-		action.ConfigChanged = true
-	}
-	wrText := fmt.Sprintf("%.0fpx", curWinRadius)
-	wrPill := rl.NewRectangle(themeRight-96, rY+15, 58, 28)
-	rl.DrawRectangleRounded(wrPill, roundnessForRadius(wrPill, 6), 6, WithUIOpacity(Theme.SurfaceContainerHigh))
-	rl.DrawRectangleRoundedLinesEx(wrPill, roundnessForRadius(wrPill, 6), 6, 1, Theme.OutlineVariant)
-	wrSz := rl.MeasureTextEx(monoFont, wrText, TypeMonoSm, 0)
-	rl.DrawTextEx(monoFont, wrText, rl.NewVector2(wrPill.X+(wrPill.Width-wrSz.X)/2, wrPill.Y+(wrPill.Height-wrSz.Y)/2), TypeMonoSm, 0, Theme.OnChromeFrame)
-	if drawOptionButton(labelFont, rl.NewRectangle(themeRight-134, rY+15, 32, 28), "-", false, mouse) {
-		v := config.ClampCornerRadius(curWinRadius - 2)
-		cfg.WindowCornerRadius = &v
-		action.ConfigChanged = true
+	// Row 1.9: Arredondamento da janela (somente modo Flange CSD)
+	if csdMode {
+		rY += rowH
+		rl.DrawLineEx(rl.NewVector2(baseX, rY), rl.NewVector2(baseX+innerW, rY), 1, Theme.OutlineVariant)
+		drawSettingsRowText(bodyFont, baseX+18, rY, rowH, "Arredondamento da janela", "Raio em pixels dos cantos externos no modo Flange (0 = reto).")
+		curWinRadius := cfg.EffectiveWindowCornerRadius()
+		if drawOptionButton(labelFont, rl.NewRectangle(themeRight-32, rY+15, 32, 28), "+", false, mouse) {
+			v := config.ClampCornerRadius(curWinRadius + 2)
+			cfg.WindowCornerRadius = &v
+			action.ConfigChanged = true
+		}
+		wrText := fmt.Sprintf("%.0fpx", curWinRadius)
+		wrPill := rl.NewRectangle(themeRight-96, rY+15, 58, 28)
+		rl.DrawRectangleRounded(wrPill, roundnessForRadius(wrPill, 6), 6, WithUIOpacity(Theme.SurfaceContainerHigh))
+		rl.DrawRectangleRoundedLinesEx(wrPill, roundnessForRadius(wrPill, 6), 6, 1, Theme.OutlineVariant)
+		wrSz := rl.MeasureTextEx(monoFont, wrText, TypeMonoSm, 0)
+		rl.DrawTextEx(monoFont, wrText, rl.NewVector2(wrPill.X+(wrPill.Width-wrSz.X)/2, wrPill.Y+(wrPill.Height-wrSz.Y)/2), TypeMonoSm, 0, Theme.OnChromeFrame)
+		if drawOptionButton(labelFont, rl.NewRectangle(themeRight-134, rY+15, 32, 28), "-", false, mouse) {
+			v := config.ClampCornerRadius(curWinRadius - 2)
+			cfg.WindowCornerRadius = &v
+			action.ConfigChanged = true
+		}
 	}
 
 	// Row 1.10: Placa de vídeo (GPU)
@@ -322,12 +401,12 @@ func (modal *SettingsModal) drawGeneralPage(
 
 	// Section 2: Tipografia e cursor
 	y = drawSettingsSectionHeader(titleFont, bodyFont, baseX, y, "Tipografia e cursor", "Fonte monoespaçada, tamanho base e comportamento do cursor ativo.")
-	card2 := rl.NewRectangle(baseX, y, innerW, rowH*3)
+	card2 := rl.NewRectangle(baseX, y, innerW, rowH*5)
 	drawSettingsCardBg(card2)
 
 	// Row 2.1: Fonte do terminal
 	rY = card2.Y
-	drawSettingsRowText(bodyFont, baseX+18, rY, rowH, "Fonte do terminal", "Fonte monoespaçada e tamanho base do buffer.")
+	drawSettingsRowText(bodyFont, baseX+18, rY, rowH, "Fonte do terminal", "Clique na fonte para abrir o seletor de família e estilo/peso.")
 	sizePlus := rl.NewRectangle(themeRight-28, rY+15, 28, 28)
 	sizePill := rl.NewRectangle(sizePlus.X-52, rY+15, 48, 28)
 	sizeMinus := rl.NewRectangle(sizePill.X-32, rY+15, 28, 28)
@@ -343,16 +422,106 @@ func (modal *SettingsModal) drawGeneralPage(
 	szMeasure := rl.MeasureTextEx(monoFont, szText, TypeMonoSm, 0)
 	rl.DrawTextEx(monoFont, szText, rl.NewVector2(sizePill.X+(sizePill.Width-szMeasure.X)/2, sizePill.Y+(sizePill.Height-szMeasure.Y)/2), TypeMonoSm, 0, Theme.OnChromeFrame)
 
-	fontTriggerRect = rl.NewRectangle(sizeMinus.X-198, rY+15, 190, 28)
-	curFont := cfg.FontFamily
-	if curFont == "" {
-		curFont = "Padrão (sistema)"
-	}
-	if drawOptionButton(bodyFont, fontTriggerRect, truncateLabel(curFont, 22), modal.FontDropdownOpen, mouse) {
-		modal.FontDropdownOpen = !modal.FontDropdownOpen
+	openFontPicker := func(target, family, style string) {
+		modal.EditingField = ""
+		modal.FontDropdownOpen = false
+		modal.FontPickerTarget = target
+		modal.FontPickerSearch = ""
+		modal.FontPickerFamily = family
+		modal.FontPickerStyle = config.NormalizeFontWeight(style)
+		if target == "terminal" {
+			modal.FontPickerSize = cfg.FontSize
+		} else if target == "ui_mono" {
+			modal.FontPickerSize = config.ClampUIMonoFontSize(cfg.UIMonoFontSize)
+		} else {
+			modal.FontPickerSize = config.ClampUIFontSize(cfg.UIFontSize)
+		}
+		modal.FontPickerScroll = 0
+		modal.FontPickerStyleScroll = 0
+		modal.FontPickerSizeScroll = 0
+		if listFontStyles != nil {
+			modal.FontPickerStyles = listFontStyles(family)
+		} else {
+			modal.FontPickerStyles = []string{"Regular"}
+		}
+		if len(modal.FontPickerStyles) == 0 {
+			modal.FontPickerStyles = []string{"Regular"}
+		}
+		modal.unloadFontPreview()
 	}
 
-	// Row 2.2: Estilo do cursor
+	termFontBtn := rl.NewRectangle(sizeMinus.X-228, rY+15, 220, 28)
+	curFam := cfg.FontFamily
+	if curFam == "" {
+		curFam = "Padrão"
+	}
+	curStyle := config.NormalizeFontWeight(cfg.FontWeight)
+	termLabel := fmt.Sprintf("%s · %s", curFam, curStyle)
+	if drawOptionButton(bodyFont, termFontBtn, truncateLabel(termLabel, 26), false, mouse) {
+		openFontPicker("terminal", cfg.FontFamily, cfg.FontWeight)
+	}
+
+	// Row 2.2: Fonte da interface (UI)
+	rY += rowH
+	rl.DrawLineEx(rl.NewVector2(baseX, rY), rl.NewVector2(baseX+innerW, rY), 1, Theme.OutlineVariant)
+	drawSettingsRowText(bodyFont, baseX+18, rY, rowH, "Fonte da interface", "Escala a interface inteira junto com o tamanho da fonte (padrão: Geist).")
+	uiSizePlus := rl.NewRectangle(themeRight-28, rY+15, 28, 28)
+	uiSizePill := rl.NewRectangle(uiSizePlus.X-52, rY+15, 48, 28)
+	uiSizeMinus := rl.NewRectangle(uiSizePill.X-32, rY+15, 28, 28)
+	if drawOptionButton(labelFont, uiSizePlus, "+", false, mouse) {
+		cfg.UIFontSize = config.ClampUIFontSize(cfg.UIFontSize + 1)
+		action.ConfigChanged = true
+	}
+	if drawOptionButton(labelFont, uiSizeMinus, "-", false, mouse) {
+		cfg.UIFontSize = config.ClampUIFontSize(cfg.UIFontSize - 1)
+		action.ConfigChanged = true
+	}
+	rl.DrawRectangleRounded(uiSizePill, roundnessForRadius(uiSizePill, 6), 6, WithUIOpacity(Theme.SurfaceContainerHigh))
+	rl.DrawRectangleRoundedLinesEx(uiSizePill, roundnessForRadius(uiSizePill, 6), 6, 1, Theme.OutlineVariant)
+	uiSzText := fmt.Sprintf("%dpx", config.ClampUIFontSize(cfg.UIFontSize))
+	uiSzMeasure := rl.MeasureTextEx(monoFont, uiSzText, TypeMonoSm, 0)
+	rl.DrawTextEx(monoFont, uiSzText, rl.NewVector2(uiSizePill.X+(uiSizePill.Width-uiSzMeasure.X)/2, uiSizePill.Y+(uiSizePill.Height-uiSzMeasure.Y)/2), TypeMonoSm, 0, Theme.OnChromeFrame)
+
+	uiFontBtn := rl.NewRectangle(uiSizeMinus.X-228, rY+15, 220, 28)
+	uiFontLabel := cfg.UIFontFamily
+	if uiFontLabel == "" {
+		uiFontLabel = "Padrão (Geist)"
+	}
+	if drawOptionButton(bodyFont, uiFontBtn, truncateLabel(uiFontLabel, 26), false, mouse) {
+		openFontPicker("ui", cfg.UIFontFamily, "")
+	}
+
+	// Row 2.3: Fonte mono da interface (UI Mono)
+	rY += rowH
+	rl.DrawLineEx(rl.NewVector2(baseX, rY), rl.NewVector2(baseX+innerW, rY), 1, Theme.OutlineVariant)
+	drawSettingsRowText(bodyFont, baseX+18, rY, rowH, "Fonte mono da interface", "Fonte usada em atalhos, valores e códigos (padrão: Geist Mono).")
+	uiMonoSizePlus := rl.NewRectangle(themeRight-28, rY+15, 28, 28)
+	uiMonoSizePill := rl.NewRectangle(uiMonoSizePlus.X-52, rY+15, 48, 28)
+	uiMonoSizeMinus := rl.NewRectangle(uiMonoSizePill.X-32, rY+15, 28, 28)
+	if drawOptionButton(labelFont, uiMonoSizePlus, "+", false, mouse) {
+		cfg.UIMonoFontSize = config.ClampUIMonoFontSize(cfg.UIMonoFontSize + 1)
+		action.ConfigChanged = true
+	}
+	if drawOptionButton(labelFont, uiMonoSizeMinus, "-", false, mouse) {
+		cfg.UIMonoFontSize = config.ClampUIMonoFontSize(cfg.UIMonoFontSize - 1)
+		action.ConfigChanged = true
+	}
+	rl.DrawRectangleRounded(uiMonoSizePill, roundnessForRadius(uiMonoSizePill, 6), 6, WithUIOpacity(Theme.SurfaceContainerHigh))
+	rl.DrawRectangleRoundedLinesEx(uiMonoSizePill, roundnessForRadius(uiMonoSizePill, 6), 6, 1, Theme.OutlineVariant)
+	uiMonoSzText := fmt.Sprintf("%dpx", config.ClampUIMonoFontSize(cfg.UIMonoFontSize))
+	uiMonoSzMeasure := rl.MeasureTextEx(monoFont, uiMonoSzText, TypeMonoSm, 0)
+	rl.DrawTextEx(monoFont, uiMonoSzText, rl.NewVector2(uiMonoSizePill.X+(uiMonoSizePill.Width-uiMonoSzMeasure.X)/2, uiMonoSizePill.Y+(uiMonoSizePill.Height-uiMonoSzMeasure.Y)/2), TypeMonoSm, 0, Theme.OnChromeFrame)
+
+	uiMonoBtn := rl.NewRectangle(uiMonoSizeMinus.X-228, rY+15, 220, 28)
+	uiMonoLabel := cfg.UIMonoFontFamily
+	if uiMonoLabel == "" {
+		uiMonoLabel = "Padrão (Geist Mono)"
+	}
+	if drawOptionButton(bodyFont, uiMonoBtn, truncateLabel(uiMonoLabel, 26), false, mouse) {
+		openFontPicker("ui_mono", cfg.UIMonoFontFamily, "")
+	}
+
+	// Row 2.5: Estilo do cursor
 	rY += rowH
 	rl.DrawLineEx(rl.NewVector2(baseX, rY), rl.NewVector2(baseX+innerW, rY), 1, Theme.OutlineVariant)
 	drawSettingsRowText(bodyFont, baseX+18, rY, rowH, "Estilo do cursor", "Forma do cursor ativo no shell.")
@@ -485,5 +654,5 @@ func (modal *SettingsModal) drawGeneralPage(
 		action.ConfigChanged = true
 	}
 
-	return (card3.Y + card3.Height) - startY, fontTriggerRect
+	return (card3.Y + card3.Height) - startY
 }

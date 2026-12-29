@@ -9,17 +9,29 @@ import (
 )
 
 type ColorOverrides struct {
-	Background string   `json:"background,omitempty"`
-	Foreground string   `json:"foreground,omitempty"`
-	Accent     string   `json:"accent,omitempty"`
-	Cursor     string   `json:"cursor,omitempty"`
-	Sidebar    string   `json:"sidebar,omitempty"`
-	ANSI       []string `json:"ansi,omitempty"`
+	Background  string   `json:"background,omitempty"`
+	Foreground  string   `json:"foreground,omitempty"`
+	UIText      string   `json:"ui_text,omitempty"`
+	Accent      string   `json:"accent,omitempty"`
+	Cursor      string   `json:"cursor,omitempty"`
+	Sidebar        string   `json:"sidebar,omitempty"`
+	WindowBorder   string   `json:"window_border,omitempty"`
+	TerminalBorder string   `json:"terminal_border,omitempty"`
+	ButtonBorder   string   `json:"button_border,omitempty"`
+	BorderFocus    string   `json:"border_focus,omitempty"`
+	Border         string   `json:"border,omitempty"`
+	Gap            string   `json:"gap,omitempty"`
+	ANSI        []string `json:"ansi,omitempty"`
 }
 
 type Config struct {
 	FontFamily        string                    `json:"font_family,omitempty"`
+	FontWeight        string                    `json:"font_weight,omitempty"`
 	FontSize          int                       `json:"font_size"`
+	UIFontFamily      string                    `json:"ui_font_family,omitempty"`
+	UIMonoFontFamily  string                    `json:"ui_mono_font_family,omitempty"`
+	UIFontSize        int                       `json:"ui_font_size,omitempty"`
+	UIMonoFontSize    int                       `json:"ui_mono_font_size,omitempty"`
 	LineHeight        float32                   `json:"line_height,omitempty"`
 	LetterSpacing     float32                   `json:"letter_spacing,omitempty"`
 	FontFallback      []string                  `json:"font_fallback,omitempty"`
@@ -27,6 +39,9 @@ type Config struct {
 	WorkingDirectory  string                    `json:"working_directory,omitempty"`
 	InheritWorkingDir *bool                     `json:"inherit_working_dir,omitempty"`
 	BackgroundOpacity float32                   `json:"background_opacity"`
+	TerminalOpacity   *float32                  `json:"terminal_opacity,omitempty"`
+	SidebarOpacity    *float32                  `json:"sidebar_opacity,omitempty"`
+	TitlebarOpacity   *float32                  `json:"titlebar_opacity,omitempty"`
 	Blur              bool                      `json:"blur,omitempty"`
 	BlurRadius        float32                   `json:"blur_radius,omitempty"`
 	WindowPaddingX    int                       `json:"window_padding_x"`
@@ -57,13 +72,19 @@ type Config struct {
 	Theme              string                   `json:"theme,omitempty"`
 	Colors            *ColorOverrides           `json:"colors,omitempty"`
 	Shaders           []string                  `json:"shaders"`
+	ShaderRegion      string                    `json:"shader_region,omitempty"`
+	TerminalShader    string                    `json:"terminal_shader,omitempty"`
+	SidebarShader     string                    `json:"sidebar_shader,omitempty"`
 	ShaderParams      map[string]map[string]any `json:"shader_params"`
 	Keybindings       map[string]string         `json:"keybindings,omitempty"`
 	Env               map[string]string         `json:"env,omitempty"`
 }
 
 const (
+	defaultFontWeight          = "regular"
 	defaultFontSize            = 18
+	defaultUIFontSize          = 13
+	defaultUIMonoFontSize      = 12
 	defaultLineHeight          = float32(1.0)
 	defaultLetterSpacing       = float32(0.0)
 	defaultBackgroundOpacity   = float32(0.88)
@@ -79,6 +100,7 @@ const (
 	defaultScrollbackLines     = 10000
 	defaultScrollMultiplier    = 3
 	defaultBell                = "visual"
+	defaultShaderRegion        = "terminal"
 	bundledShadersDir          = "shaders"
 )
 
@@ -447,7 +469,10 @@ func NormalizeSessionUI(mode string) string {
 // Load lê a configuração do disco ou retorna os valores padrão caso o arquivo não exista.
 func Load() Config {
 	cfg := Config{
+		FontWeight:            defaultFontWeight,
 		FontSize:            defaultFontSize,
+		UIFontSize:          defaultUIFontSize,
+		UIMonoFontSize:      defaultUIMonoFontSize,
 		LineHeight:          defaultLineHeight,
 		LetterSpacing:       defaultLetterSpacing,
 		Shell:               os.Getenv("SHELL"),
@@ -466,6 +491,7 @@ func Load() Config {
 		ScrollbackLines:     defaultScrollbackLines,
 		ScrollMultiplier:    defaultScrollMultiplier,
 		Bell:                defaultBell,
+		ShaderRegion:        defaultShaderRegion,
 	}
 
 	path, err := ConfigPath()
@@ -484,7 +510,86 @@ func Load() Config {
 	return cfg
 }
 
+func NormalizeFontWeight(w string) string {
+	trimmed := strings.TrimSpace(w)
+	if trimmed == "" {
+		return "Regular"
+	}
+	return trimmed
+}
+
+func ClampUIFontSize(s int) int {
+	if s <= 0 {
+		return defaultUIFontSize
+	}
+	if s < 10 {
+		return 10
+	}
+	if s > 18 {
+		return 18
+	}
+	return s
+}
+
+// EffectiveSidebarOpacity returns the configured sidebar opacity (0.2..1.0),
+// or fallback when unset so it follows the global background opacity.
+func (c *Config) EffectiveSidebarOpacity(fallback float32) float32 {
+	return effectivePartOpacity(c, c.SidebarOpacity, fallback)
+}
+
+// EffectiveTerminalOpacity returns the configured terminal background opacity (0.2..1.0),
+// or fallback when unset so it follows the global background opacity.
+func (c *Config) EffectiveTerminalOpacity(fallback float32) float32 {
+	return effectivePartOpacity(c, c.TerminalOpacity, fallback)
+}
+
+// EffectiveTitlebarOpacity returns the configured title bar opacity (0.2..1.0),
+// or fallback when unset so it follows the global background opacity.
+func (c *Config) EffectiveTitlebarOpacity(fallback float32) float32 {
+	return effectivePartOpacity(c, c.TitlebarOpacity, fallback)
+}
+
+func effectivePartOpacity(c *Config, ptr *float32, fallback float32) float32 {
+	if c == nil || ptr == nil {
+		return fallback
+	}
+	v := *ptr
+	if v < 0.2 {
+		return 0.2
+	}
+	if v > 1.0 {
+		return 1.0
+	}
+	return v
+}
+
+func ClampUIMonoFontSize(s int) int {
+	if s <= 0 {
+		return defaultUIMonoFontSize
+	}
+	if s < 10 {
+		return 10
+	}
+	if s > 18 {
+		return 18
+	}
+	return s
+}
+
+func NormalizeShaderRegion(region string) string {
+	switch strings.ToLower(strings.TrimSpace(region)) {
+	case "window", "fullscreen":
+		return "window"
+	default:
+		return defaultShaderRegion
+	}
+}
+
 func normalizeConfig(cfg *Config) {
+	cfg.ShaderRegion = NormalizeShaderRegion(cfg.ShaderRegion)
+	cfg.FontWeight = NormalizeFontWeight(cfg.FontWeight)
+	cfg.UIFontSize = ClampUIFontSize(cfg.UIFontSize)
+	cfg.UIMonoFontSize = ClampUIMonoFontSize(cfg.UIMonoFontSize)
 	if cfg.FontSize <= 0 {
 		cfg.FontSize = defaultFontSize
 	}
