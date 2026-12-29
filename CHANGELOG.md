@@ -6,7 +6,7 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 
 ## [Unreleased]
 
-## [0.1.4] - 2026-12-29
+## [0.1.5] - 2026-12-29
 
 ### Adicionado
 - Fontes da interface (`Space Grotesk`, `Geist`, `Geist Mono`) embutidas no binário via `//go:embed` (`internal/ui/fonts/`).
