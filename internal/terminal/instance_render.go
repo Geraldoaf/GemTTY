@@ -106,19 +106,16 @@ func (inst *Instance) Draw(fonts FontSet, fontSize, charWidth, charHeight int, o
 			italic := row[x].italic
 			face, faceGlyphs, fauxBold := fonts.SelectWithGlyphs(bold, italic)
 			startX := x
-			inst.lineBuilder.Reset()
-			hasFontGlyphs := false
 
-			ulStart := -1
 			for x < inst.Cols && row[x].fg == fg && row[x].bold == bold && row[x].italic == italic {
 				ch := row[x].ch
+				cellX := offsetX + float32(x*charWidth)
 				if row[x].grapheme != "" {
 					drawFont := face
 					if fb, ok := fonts.FindFallback(ch); ok {
 						drawFont = fb
 					}
-					rl.DrawTextEx(drawFont, row[x].grapheme, rl.NewVector2(offsetX+float32(x*charWidth), posY), float32(fontSize), 0, fg)
-					inst.lineBuilder.WriteByte(' ')
+					rl.DrawTextEx(drawFont, row[x].grapheme, rl.NewVector2(cellX, posY), float32(fontSize), 0, fg)
 				} else if isGlyphCodepoint(ch) && inst.glyphMgr != nil {
 					if entry, ok := inst.glyphMgr.lookup(ch); ok {
 						spanCols := 1
@@ -130,34 +127,32 @@ func (inst *Instance) Draw(fonts FontSet, fontSize, charWidth, charHeight int, o
 						}
 						if tex, texOK := inst.glyphMgr.getOrCreateTexture(ch, spanCols*charWidth, charHeight, fg); texOK {
 							src := rl.NewRectangle(0, 0, float32(tex.Width), float32(tex.Height))
-							dest := rl.NewRectangle(offsetX+float32(x*charWidth), posY, float32(spanCols*charWidth), float32(charHeight))
+							dest := rl.NewRectangle(cellX, posY, float32(spanCols*charWidth), float32(charHeight))
 							rl.DrawTexturePro(tex, src, dest, rl.Vector2{}, 0, rl.White)
 						}
-						inst.lineBuilder.WriteByte(' ')
-					} else {
-						if ch != ' ' {
-							hasFontGlyphs = true
+					} else if ch != ' ' {
+						drawFont := face
+						if fb, ok := fonts.FindFallback(ch); ok && !fonts.HasGlyph(faceGlyphs, ch) {
+							drawFont = fb
 						}
-						inst.lineBuilder.WriteRune(ch)
+						rl.DrawTextCodepoint(drawFont, ch, rl.NewVector2(cellX, posY), float32(fontSize), fg)
+						if bold && fauxBold {
+							rl.DrawTextCodepoint(drawFont, ch, rl.NewVector2(cellX+1, posY), float32(fontSize), fg)
+						}
 					}
 				} else if isProceduralGlyph(ch) {
-					drawProceduralGlyph(ch, offsetX+float32(x*charWidth), posY, charWidth, charHeight, fg)
-					inst.lineBuilder.WriteByte(' ')
-				} else if ch != ' ' && (row[x].wide || !fonts.HasGlyph(faceGlyphs, ch)) {
+					drawProceduralGlyph(ch, cellX, posY, charWidth, charHeight, fg)
+				} else if ch != ' ' {
 					drawFont := face
-					if fb, ok := fonts.FindFallback(ch); ok {
-						drawFont = fb
+					if !fonts.HasGlyph(faceGlyphs, ch) {
+						if fb, ok := fonts.FindFallback(ch); ok {
+							drawFont = fb
+						}
 					}
-					rl.DrawTextCodepoint(drawFont, ch, rl.NewVector2(offsetX+float32(x*charWidth), posY), float32(fontSize), fg)
+					rl.DrawTextCodepoint(drawFont, ch, rl.NewVector2(cellX, posY), float32(fontSize), fg)
 					if bold && fauxBold {
-						rl.DrawTextCodepoint(drawFont, ch, rl.NewVector2(offsetX+float32(x*charWidth)+1, posY), float32(fontSize), fg)
+						rl.DrawTextCodepoint(drawFont, ch, rl.NewVector2(cellX+1, posY), float32(fontSize), fg)
 					}
-					inst.lineBuilder.WriteByte(' ')
-				} else {
-					if ch != ' ' {
-						hasFontGlyphs = true
-					}
-					inst.lineBuilder.WriteRune(ch)
 				}
 
 				if row[x].underline {
@@ -168,15 +163,6 @@ func (inst *Instance) Draw(fonts FontSet, fontSize, charWidth, charHeight int, o
 					drawCellUnderline(int32(offsetX)+int32(x*charWidth), posYInt, int32(charWidth), int32(charHeight), row[x].underlineStyle, ulCol)
 				}
 				x++
-			}
-			_ = ulStart
-
-			if hasFontGlyphs {
-				pos := rl.NewVector2(offsetX+float32(startX*charWidth), posY)
-				rl.DrawTextEx(face, inst.lineBuilder.String(), pos, float32(fontSize), 0, fg)
-				if bold && fauxBold {
-					rl.DrawTextEx(face, inst.lineBuilder.String(), rl.NewVector2(pos.X+1, pos.Y), float32(fontSize), 0, fg)
-				}
 			}
 
 			strikeStart := -1
